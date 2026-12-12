@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/utils/web.hpp>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -35,14 +36,15 @@ class $modify(AiMenuLayer, MenuLayer) {
     }
 
     void onAskAi(CCObject*) {
+        std::vector<matjson::Value> messages;
+        messages.push_back(matjson::makeObject({
+            {"role", "user"},
+            {"content", "Hello from Geometry Dash!"}
+        }));
+
         matjson::Value payload = matjson::makeObject({
             {"model", "openai/gpt-oss-120b"},
-            {"messages", matjson::makeArray({
-                matjson::makeObject({
-                    {"role", "user"},
-                    {"content", "Hello from Geometry Dash!"}
-                })
-            })}
+            {"messages", messages}
         });
 
         auto req = web::WebRequest();
