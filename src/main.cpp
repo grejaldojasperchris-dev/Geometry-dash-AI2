@@ -2,6 +2,7 @@
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/utils/web.hpp>
+#include <Geode/utils/async.hpp>
 #include <matjson.hpp>
 #include <string>
 #include <vector>
@@ -13,16 +14,10 @@ namespace {
     static constexpr const char* WORKER_URL = "https://aisenderoblox.grejaldojasperchris-dev.workers.dev";
 }
 
-class $modify(ExecutorPlayLayer, PlayLayer) {
-    struct Fields {
-        EventListener<web::WebTask> m_webListener;
-    };
-};
-
 class $modify(ExecutorMenuLayer, MenuLayer) {
     struct Fields {
         geode::TextInput* m_scriptInput = nullptr;
-        EventListener<web::WebTask> m_webListener;
+        async::TaskHolder<web::WebResponse> m_webListener;
     };
 
     void runScriptInput(std::string const& raw) {
@@ -61,7 +56,6 @@ class $modify(ExecutorMenuLayer, MenuLayer) {
             return;
         }
 
-        // Default: send text box content to your Cloudflare Worker
         matjson::Value body = matjson::Value::object();
         body.set("model", "openai/gpt-oss-120b");
         body.set("prompt", cmd);
@@ -77,11 +71,11 @@ class $modify(ExecutorMenuLayer, MenuLayer) {
         req.header("Content-Type", "application/json");
         req.bodyJSON(body);
 
-        auto fields = m_fields.self();
-        fields->m_webListener.bind([](web::WebTask::Event* e) {
-            if (auto* res = e->getValue()) {
-                if (res->ok()) {
-                    auto strRes = res->getString();
+        m_fields->m_webListener.spawn(
+            req.post(WORKER_URL),
+            [](web::WebResponse res) {
+                if (res.ok()) {
+                    auto strRes = res.getString();
                     FLAlertLayer::create(
                         "Response",
                         strRes.unwrapOr("OK (empty response)"),
@@ -90,16 +84,12 @@ class $modify(ExecutorMenuLayer, MenuLayer) {
                 } else {
                     FLAlertLayer::create(
                         "HTTP Error",
-                        fmt::format("HTTP {} - {}", res->code(), res->errorMessage()),
+                        fmt::format("HTTP {} - {}", res.code(), res.errorMessage()),
                         "OK"
                     )->show();
                 }
-            } else if (e->isCancelled()) {
-                FLAlertLayer::create("Executor", "Request cancelled.", "OK")->show();
             }
-        });
-
-        fields->m_webListener.setFilter(req.post(WORKER_URL));
+        );
     }
 
     bool init() {
