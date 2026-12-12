@@ -1,0 +1,11 @@
+{
+  "geode": "v5.11.2",
+  "gd": {
+    "android": "2.2081"
+  },
+  "version": "v1.0.0",
+  "id": "jasper.ai-chat",
+  "name": "AI Chat",
+  "developer": "jasper109555",
+  "description": "Sends prompts to your AI worker"
+}
