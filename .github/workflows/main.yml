@@ -18,5 +18,10 @@ jobs:
         with:
           target: Android64
           sdk: 'given'
-          upload: true
+
+      - name: Upload .geode artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jasper.ai-chat-android64
+          path: ${{ steps.build.outputs.build-output }}
           
