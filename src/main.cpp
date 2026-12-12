@@ -75,7 +75,7 @@ class $modify(ExecutorMenuLayer, MenuLayer) {
             req.post(WORKER_URL),
             [](web::WebResponse res) {
                 if (res.ok()) {
-                    auto strRes = res.getString();
+                    auto strRes = res.string();
                     FLAlertLayer::create(
                         "Response",
                         strRes.unwrapOr("OK (empty response)"),
