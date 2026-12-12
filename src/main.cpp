@@ -10,7 +10,6 @@ namespace {
     bool g_godmodeEnabled = false;
     CCPoint g_savedBtnPos{ 0.f, 0.f };
     bool g_hasSavedBtnPos = false;
-    int g_flashFramesRemaining = 0;
 
     CCPoint clampPosToScreen(CCPoint pos, CCNode* node) {
         auto winSize = CCDirector::get()->getWinSize();
@@ -87,40 +86,30 @@ namespace {
         return bg;
     }
 
-    void slidePlayerOnHazard(PlayerObject* player, GameObject* object) {
+    // Slide vertically only (never modifies X speed) when a spike/hazard triggers death
+    void slidePlayerVertically(PlayerObject* player, GameObject* object) {
         if (!player) return;
 
         auto pPos = player->getPosition();
-        float slideY = 10.f;
-        float slideX = 8.f;
+        float slideY = (pPos.y <= 95.f) ? 8.f : -8.f;
 
         if (object) {
             auto oPos = object->getPosition();
-            // If obstacle is above player, slide down; if at/below player, slide up
-            if (oPos.y > pPos.y + 8.f) {
-                slideY = -10.f;
-            } else if (oPos.y < pPos.y - 8.f) {
-                slideY = 10.f;
-            } else {
-                // Directly aligned: slide up when near bottom, down when high
-                slideY = (pPos.y <= 95.f) ? 12.f : -12.f;
+            if (oPos.y > pPos.y + 6.f) {
+                slideY = -8.f;
+            } else if (oPos.y < pPos.y - 6.f) {
+                slideY = 8.f;
             }
         }
 
-        if (g_flashFramesRemaining > 0) {
-            --g_flashFramesRemaining;
-            slideX = 22.f;
-        }
-
-        player->setPosition(CCPoint{ pPos.x + slideX, pPos.y + slideY });
+        player->setPosition(CCPoint{ pPos.x, pPos.y + slideY });
     }
 }
 
 class $modify(GodmodePlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_godmodeEnabled) {
-            g_flashFramesRemaining = std::min(g_flashFramesRemaining + 2, 6);
-            slidePlayerOnHazard(player, object);
+            slidePlayerVertically(player, object);
             return;
         }
         PlayLayer::destroyPlayer(player, object);
@@ -151,6 +140,11 @@ public:
 
     void registerWithTouchDispatcher() override {
         CCTouchDispatcher::get()->addTargetedDelegate(this, -600, true);
+    }
+
+    void onExit() override {
+        CCTouchDispatcher::get()->removeDelegate(this);
+        CCLayer::onExit();
     }
 
     bool touchHitsButton(CCTouch* touch) {
