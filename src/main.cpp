@@ -10,6 +10,7 @@ namespace {
     bool g_godmodeEnabled = false;
     CCPoint g_savedBtnPos{ 0.f, 0.f };
     bool g_hasSavedBtnPos = false;
+    int g_flashFramesRemaining = 0;
 
     CCPoint clampPosToScreen(CCPoint pos, CCNode* node) {
         auto winSize = CCDirector::get()->getWinSize();
@@ -85,11 +86,41 @@ namespace {
 
         return bg;
     }
+
+    void slidePlayerOnHazard(PlayerObject* player, GameObject* object) {
+        if (!player) return;
+
+        auto pPos = player->getPosition();
+        float slideY = 10.f;
+        float slideX = 8.f;
+
+        if (object) {
+            auto oPos = object->getPosition();
+            // If obstacle is above player, slide down; if at/below player, slide up
+            if (oPos.y > pPos.y + 8.f) {
+                slideY = -10.f;
+            } else if (oPos.y < pPos.y - 8.f) {
+                slideY = 10.f;
+            } else {
+                // Directly aligned: slide up when near bottom, down when high
+                slideY = (pPos.y <= 95.f) ? 12.f : -12.f;
+            }
+        }
+
+        if (g_flashFramesRemaining > 0) {
+            --g_flashFramesRemaining;
+            slideX = 22.f;
+        }
+
+        player->setPosition(CCPoint{ pPos.x + slideX, pPos.y + slideY });
+    }
 }
 
 class $modify(GodmodePlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_godmodeEnabled) {
+            g_flashFramesRemaining = std::min(g_flashFramesRemaining + 2, 6);
+            slidePlayerOnHazard(player, object);
             return;
         }
         PlayLayer::destroyPlayer(player, object);
