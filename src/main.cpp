@@ -13,8 +13,8 @@ namespace {
 
     CCPoint clampPosToScreen(CCPoint pos, CCNode* node) {
         auto winSize = CCDirector::get()->getWinSize();
-        float halfW = 22.f;
-        float halfH = 22.f;
+        float halfW = 24.f;
+        float halfH = 24.f;
 
         if (node) {
             auto sz = node->getContentSize();
@@ -32,9 +32,10 @@ namespace {
         float minY = halfH + 4.f;
         float maxY = std::max(minY, winSize.height - halfH - 4.f);
 
-        float clampedX = std::clamp(pos.x, minX, maxX);
-        float clampedY = std::clamp(pos.y, minY, maxY);
-        return CCPoint{ clampedX, clampedY };
+        return CCPoint{
+            std::clamp(pos.x, minX, maxX),
+            std::clamp(pos.y, minY, maxY)
+        };
     }
 
     CCNode* findReplayNode(CCNode* parent) {
@@ -70,7 +71,7 @@ namespace {
             return nullptr;
         }
 
-        bg->setColor(enabled ? ccColor3B{ 90, 235, 125 } : ccColor3B{ 210, 210, 210 });
+        bg->setColor(enabled ? ccColor3B{ 85, 240, 120 } : ccColor3B{ 230, 120, 120 });
 
         auto* icon = CCSprite::createWithSpriteFrameName(
             enabled ? "GJ_checkOn_001.png" : "GJ_checkOff_001.png"
@@ -89,29 +90,27 @@ namespace {
 class $modify(GodmodePlayLayer, PlayLayer) {
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_godmodeEnabled) {
-            // Godmode ON: blocks stay solid, while hazards/spikes do not kill you
             return;
         }
         PlayLayer::destroyPlayer(player, object);
     }
 };
 
-// Touch handler layer that lets you drag the Godmode menu while clamping strictly inside screen bounds
-class DraggableGodmodeLayer : public CCLayer {
+class GodmodeDragController : public CCLayer {
 public:
     CCMenu* m_targetMenu = nullptr;
-    CCNode* m_boundsRefNode = nullptr;
-    bool m_dragging = false;
-    bool m_moved = false;
-    CCPoint m_touchStartWorld{ 0.f, 0.f };
-    CCPoint m_menuStartPos{ 0.f, 0.f };
+    CCMenuItemSpriteExtra* m_targetBtn = nullptr;
+    bool m_tracking = false;
+    bool m_didDrag = false;
+    CCPoint m_startTouch{ 0.f, 0.f };
+    CCPoint m_startMenuPos{ 0.f, 0.f };
 
-    static DraggableGodmodeLayer* create(CCMenu* menu, CCNode* boundsRefNode) {
-        auto* ret = new DraggableGodmodeLayer();
+    static GodmodeDragController* create(CCMenu* menu, CCMenuItemSpriteExtra* btn) {
+        auto* ret = new GodmodeDragController();
         if (ret && ret->init()) {
             ret->autorelease();
             ret->m_targetMenu = menu;
-            ret->m_boundsRefNode = boundsRefNode;
+            ret->m_targetBtn = btn;
             ret->setTouchEnabled(true);
             return ret;
         }
@@ -120,65 +119,79 @@ public:
     }
 
     void registerWithTouchDispatcher() override {
-        CCTouchDispatcher::get()->addTargetedDelegate(this, -500, false);
+        CCTouchDispatcher::get()->addTargetedDelegate(this, -600, true);
     }
 
-    bool hitTestMenu(CCTouch* touch) {
-        if (!m_targetMenu || !m_targetMenu->isVisible()) return false;
-        CCPoint localPt = m_targetMenu->convertToNodeSpace(touch->getLocation());
-        float radius = 32.f;
-        if (m_boundsRefNode) {
-            auto sz = m_boundsRefNode->getContentSize();
-            float sx = std::abs(m_boundsRefNode->getScaleX());
-            float sy = std::abs(m_boundsRefNode->getScaleY());
-            radius = std::max(24.f, std::max(sz.width * sx, sz.height * sy) * 0.55f);
+    bool touchHitsButton(CCTouch* touch) {
+        if (!m_targetMenu || !m_targetBtn || !m_targetMenu->isVisible() || !m_targetBtn->isVisible()) {
+            return false;
         }
-        return (std::abs(localPt.x) <= radius && std::abs(localPt.y) <= radius);
+        CCPoint localPt = m_targetMenu->convertToNodeSpace(touch->getLocation());
+        auto sz = m_targetBtn->getContentSize();
+        float sx = std::abs(m_targetBtn->getScaleX());
+        float sy = std::abs(m_targetBtn->getScaleY());
+        float halfW = std::max(24.f, (sz.width * sx) * 0.55f);
+        float halfH = std::max(24.f, (sz.height * sy) * 0.55f);
+        return (std::abs(localPt.x) <= halfW && std::abs(localPt.y) <= halfH);
     }
 
     bool ccTouchBegan(CCTouch* touch, CCEvent*) override {
-        if (!hitTestMenu(touch)) {
+        if (!touchHitsButton(touch)) {
             return false;
         }
-        m_dragging = true;
-        m_moved = false;
-        m_touchStartWorld = touch->getLocation();
-        m_menuStartPos = m_targetMenu->getPosition();
+        m_tracking = true;
+        m_didDrag = false;
+        m_startTouch = touch->getLocation();
+        m_startMenuPos = m_targetMenu->getPosition();
+        if (m_targetBtn) {
+            m_targetBtn->selected();
+        }
         return true;
     }
 
     void ccTouchMoved(CCTouch* touch, CCEvent*) override {
-        if (!m_dragging || !m_targetMenu) return;
-        CCPoint curWorld = touch->getLocation();
-        CCPoint delta{ curWorld.x - m_touchStartWorld.x, curWorld.y - m_touchStartWorld.y };
-        if (std::hypot(delta.x, delta.y) > 6.f) {
-            m_moved = true;
+        if (!m_tracking || !m_targetMenu) return;
+        CCPoint cur = touch->getLocation();
+        CCPoint delta{ cur.x - m_startTouch.x, cur.y - m_startTouch.y };
+        if (std::hypot(delta.x, delta.y) > 10.f) {
+            m_didDrag = true;
+            if (m_targetBtn) {
+                m_targetBtn->unselected();
+            }
         }
-        CCPoint nextPos{ m_menuStartPos.x + delta.x, m_menuStartPos.y + delta.y };
-        CCPoint clamped = clampPosToScreen(nextPos, m_boundsRefNode);
-        m_targetMenu->setPosition(clamped);
-        g_savedBtnPos = clamped;
-        g_hasSavedBtnPos = true;
+        if (m_didDrag) {
+            CCPoint clamped = clampPosToScreen(
+                CCPoint{ m_startMenuPos.x + delta.x, m_startMenuPos.y + delta.y },
+                m_targetBtn
+            );
+            m_targetMenu->setPosition(clamped);
+            g_savedBtnPos = clamped;
+            g_hasSavedBtnPos = true;
+        }
     }
 
     void ccTouchEnded(CCTouch* touch, CCEvent*) override {
-        if (!m_dragging) return;
-        m_dragging = false;
-        if (!m_moved && m_targetMenu) {
-            // Treat a quick tap without dragging as a Godmode ON/OFF toggle
+        if (!m_tracking) return;
+        bool wasDrag = m_didDrag;
+        m_tracking = false;
+        m_didDrag = false;
+
+        if (m_targetBtn) {
+            m_targetBtn->unselected();
+        }
+
+        if (!wasDrag && m_targetBtn && touchHitsButton(touch)) {
             g_godmodeEnabled = !g_godmodeEnabled;
-            g_savedBtnPos = clampPosToScreen(m_targetMenu->getPosition(), m_boundsRefNode);
-            g_hasSavedBtnPos = true;
-            if (auto* pause = dynamic_cast<PauseLayer*>(this->getParent())) {
-                // Rebuild visual cleanly
-                auto* parentPause = static_cast<PauseLayer*>(pause);
-                (void)parentPause;
-            }
+            m_targetBtn->activate();
         }
     }
 
-    void ccTouchCancelled(CCTouch* touch, CCEvent*) override {
-        m_dragging = false;
+    void ccTouchCancelled(CCTouch*, CCEvent*) override {
+        m_tracking = false;
+        m_didDrag = false;
+        if (m_targetBtn) {
+            m_targetBtn->unselected();
+        }
     }
 };
 
@@ -186,10 +199,10 @@ class $modify(GodmodePauseLayer, PauseLayer) {
     struct Fields {
         CCMenu* m_godMenu = nullptr;
         CCMenuItemSpriteExtra* m_godBtn = nullptr;
-        DraggableGodmodeLayer* m_dragLayer = nullptr;
+        GodmodeDragController* m_dragCtrl = nullptr;
     };
 
-    void rebuildGodmodeButton() {
+    void applyVisualState() {
         if (!m_fields->m_godMenu) return;
 
         m_fields->m_godMenu->removeAllChildren();
@@ -199,8 +212,7 @@ class $modify(GodmodePauseLayer, PauseLayer) {
         if (!spr) return;
 
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCMenuItemSpriteExtra*) {
-            g_godmodeEnabled = !g_godmodeEnabled;
-            this->rebuildGodmodeButton();
+            this->applyVisualState();
         });
         if (!btn) return;
 
@@ -214,8 +226,8 @@ class $modify(GodmodePauseLayer, PauseLayer) {
         g_savedBtnPos = safePos;
         g_hasSavedBtnPos = true;
 
-        if (m_fields->m_dragLayer) {
-            m_fields->m_dragLayer->m_boundsRefNode = btn;
+        if (m_fields->m_dragCtrl) {
+            m_fields->m_dragCtrl->m_targetBtn = btn;
         }
     }
 
@@ -240,17 +252,17 @@ class $modify(GodmodePauseLayer, PauseLayer) {
         this->addChild(menu, 30);
         m_fields->m_godMenu = menu;
 
-        this->rebuildGodmodeButton();
+        auto* dragCtrl = GodmodeDragController::create(menu, nullptr);
+        if (dragCtrl) {
+            this->addChild(dragCtrl, 31);
+            m_fields->m_dragCtrl = dragCtrl;
+        }
+
+        this->applyVisualState();
 
         CCPoint clampedInit = clampPosToScreen(initialPos, m_fields->m_godBtn);
         menu->setPosition(clampedInit);
         g_savedBtnPos = clampedInit;
         g_hasSavedBtnPos = true;
-
-        auto* dragLayer = DraggableGodmodeLayer::create(menu, m_fields->m_godBtn);
-        if (dragLayer) {
-            this->addChild(dragLayer, 31);
-            m_fields->m_dragLayer = dragLayer;
-        }
     }
 };
