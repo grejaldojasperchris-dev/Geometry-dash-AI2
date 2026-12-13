@@ -219,7 +219,7 @@ class $modify(ModPauseLayer, PauseLayer) {
         auto* playLayer = PlayLayer::get();
         this->onResume(nullptr);
         if (playLayer) {
-            playLayer->playEndAnimation();
+            playLayer->levelComplete();
         }
     }
 
