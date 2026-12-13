@@ -6,7 +6,6 @@
 #include <Geode/modify/GameManager.hpp>
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 #include <string>
 
@@ -18,10 +17,6 @@ namespace {
     bool g_uploadNoVerifyEnabled = false;
     bool g_unlockAllIconsEnabled = false;
 
-    float g_customSpeed = 1.0f;
-    bool g_speedOverrideActive = false;
-    std::string g_speedInputText = "1.5";
-
     CCPoint g_noclipPos{ 0.f, 0.f };
     bool g_hasNoclipPos = false;
 
@@ -30,12 +25,6 @@ namespace {
 
     CCPoint g_coinsPos{ 0.f, 0.f };
     bool g_hasCoinsPos = false;
-
-    CCPoint g_setSpeedPos{ 0.f, 0.f };
-    bool g_hasSetSpeedPos = false;
-
-    CCPoint g_resetSpeedPos{ 0.f, 0.f };
-    bool g_hasResetSpeedPos = false;
 
     CCPoint g_editBtnPos{ 0.f, 0.f };
     bool g_hasEditBtnPos = false;
@@ -201,18 +190,6 @@ namespace {
             m_didDrag = false;
         }
     };
-
-    void applySpeedToPlayLayer(PlayLayer* pl) {
-        if (!pl) return;
-        float targetSpeed = g_speedOverrideActive ? g_customSpeed : 1.0f;
-        CCDirector::get()->getScheduler()->setTimeScale(targetSpeed);
-        if (pl->m_player1) {
-            pl->m_player1->m_playerSpeed = targetSpeed;
-        }
-        if (pl->m_player2) {
-            pl->m_player2->m_playerSpeed = targetSpeed;
-        }
-    }
 }
 
 class $modify(ModPlayLayer, PlayLayer) {
@@ -225,16 +202,6 @@ class $modify(ModPlayLayer, PlayLayer) {
 
     void update(float dt) {
         PlayLayer::update(dt);
-
-        if (g_speedOverrideActive) {
-            CCDirector::get()->getScheduler()->setTimeScale(g_customSpeed);
-            if (this->m_player1) {
-                this->m_player1->m_playerSpeed = g_customSpeed;
-            }
-            if (this->m_player2) {
-                this->m_player2->m_playerSpeed = g_customSpeed;
-            }
-        }
 
         if (g_autoCoinsEnabled && this->m_player1 && this->m_objects) {
             auto pPos = this->m_player1->getPosition();
@@ -250,11 +217,11 @@ class $modify(ModPlayLayer, PlayLayer) {
         }
     }
 };
+
 class $modify(ModPauseLayer, PauseLayer) {
     struct Fields {
         bool m_panelOpen = false;
         CCNode* m_panelContainer = nullptr;
-        CCTextInputNode* m_speedInput = nullptr;
     };
 
     void closePauseAndRun(const std::function<void(PlayLayer*)>& actionFn) {
@@ -308,7 +275,6 @@ class $modify(ModPauseLayer, PauseLayer) {
         if (!m_fields->m_panelContainer) return;
         m_fields->m_panelContainer->removeAllChildren();
         m_fields->m_panelContainer->setVisible(m_fields->m_panelOpen);
-        m_fields->m_speedInput = nullptr;
 
         if (!m_fields->m_panelOpen) return;
 
@@ -363,76 +329,6 @@ class $modify(ModPauseLayer, PauseLayer) {
             [this](CCMenuItemSpriteExtra*) {
                 g_autoCoinsEnabled = !g_autoCoinsEnabled;
                 this->rebuildPausePanel();
-            }
-        );
-
-        auto* inputBg = CCSprite::create("square02_small.png");
-        if (inputBg) {
-            inputBg->setScaleX(1.35f);
-            inputBg->setScaleY(0.75f);
-            inputBg->setOpacity(180);
-            CCPoint boxPos = clampPosToScreen(
-                CCPoint{ winSize.width * 0.62f, winSize.height * 0.44f },
-                inputBg,
-                22.f
-            );
-            inputBg->setPosition(boxPos);
-            m_fields->m_panelContainer->addChild(inputBg, 34);
-
-            auto* input = CCTextInputNode::create(68.f, 24.f, "Speed", "bigFont.fnt");
-            if (input) {
-                input->setString(g_speedInputText.c_str());
-                input->setPosition(boxPos);
-                m_fields->m_panelContainer->addChild(input, 35);
-                m_fields->m_speedInput = input;
-            }
-        }
-
-        addIndependentCircleButton(
-            m_fields->m_panelContainer,
-            "set-speed-circle-btn",
-            "Set\nSpd",
-            ccColor3B{ 45, 125, 110 },
-            ccColor3B{ 140, 255, 235 },
-            CCPoint{ winSize.width * 0.75f, winSize.height * 0.44f },
-            &g_setSpeedPos,
-            &g_hasSetSpeedPos,
-            r,
-            [this](CCMenuItemSpriteExtra*) {
-                if (m_fields->m_speedInput) {
-                    const char* raw = m_fields->m_speedInput->getString();
-                    if (raw && raw[0] != '\0') {
-                        g_speedInputText = raw;
-                    }
-                }
-                float parsed = std::strtof(g_speedInputText.c_str(), nullptr);
-                if (parsed > 0.05f && parsed <= 10.0f) {
-                    g_customSpeed = parsed;
-                    g_speedOverrideActive = true;
-                }
-                this->closePauseAndRun([](PlayLayer* pl) {
-                    applySpeedToPlayLayer(pl);
-                });
-            }
-        );
-
-        addIndependentCircleButton(
-            m_fields->m_panelContainer,
-            "reset-speed-circle-btn",
-            "Reset\nSpd",
-            ccColor3B{ 120, 75, 40 },
-            ccColor3B{ 255, 200, 140 },
-            CCPoint{ winSize.width * 0.87f, winSize.height * 0.44f },
-            &g_resetSpeedPos,
-            &g_hasResetSpeedPos,
-            r,
-            [this](CCMenuItemSpriteExtra*) {
-                g_customSpeed = 1.0f;
-                g_speedOverrideActive = false;
-                g_speedInputText = "1.0";
-                this->closePauseAndRun([](PlayLayer* pl) {
-                    applySpeedToPlayLayer(pl);
-                });
             }
         );
     }
