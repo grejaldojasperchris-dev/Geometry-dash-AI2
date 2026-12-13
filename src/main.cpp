@@ -586,29 +586,64 @@ class $modify(UnlockIconsGarageLayer, GJGarageLayer) {
         CCPoint clamped = clampPosToScreen(m_fields->m_menu->getPosition(), vis, r);
         m_fields->m_menu->setPosition(clamped);
         g_garageBtnPos = clamped;
-        g_hasGarageBtnPos = true;
-    }
+        g_hasGarageBtnPos = true
 
-    bool init(bool isInstanced) {
-        if (!GJGarageLayer::init(isInstanced)) return false;
+local function rebuildGarageCircle(garageLayer)
+	if not garageLayer or not garageLayer._menu then
+		return
+	end
 
-        auto winSize = CCDirector::get()->getWinSize();
-        CCPoint initPos = g_hasGarageBtnPos
-            ? g_garageBtnPos
-            : CCPoint{ winSize.width * 0.85f, winSize.height * 0.85f };
+	garageLayer._menu:ClearAllChildren()
 
-        auto* menu = CCMenu::create();
-        menu->setID("garage-unlock-circle-menu");
-        menu->setPosition(initPos);
-        this->addChild(menu, 30);
-        m_fields->m_menu = menu;
+	local radius = 26
+	local text = if g_unlockAllIconsEnabled then "Icons\nON" else "Icons\nOFF"
+	local circleColor = if g_unlockAllIconsEnabled then Color3.fromRGB(35, 130, 55) else Color3.fromRGB(130, 40, 40)
+	local textColor = if g_unlockAllIconsEnabled then Color3.fromRGB(130, 255, 160) else Color3.fromRGB(255, 140, 140)
 
-        this->rebuildGarageCircle();
+	local vis = createCircleWithText(text, circleColor, textColor, radius)
+	if not vis then
+		return
+	end
 
-        if (auto* drag = SingleButtonDragController::create(menu, menu, &g_garageBtnPos, &g_hasGarageBtnPos, 26.f)) {
-            this->addChild(drag, 31);
-        }
+	local btn = createSpriteExtraButton(vis, function()
+		g_unlockAllIconsEnabled = not g_unlockAllIconsEnabled
+		rebuildGarageCircle(garageLayer)
+	end)
+	if not btn then
+		return
+	end
 
-        return true;
-    }
-};
+	btn.Name = "all-icons-circle-btn"
+	btn.Position = Vector2.new(0, 0)
+	garageLayer._menu:AddChild(btn)
+
+	local clamped = clampPosToScreen(garageLayer._menu.Position, radius)
+	garageLayer._menu.Position = clamped
+	g_garageBtnPos = clamped
+	g_hasGarageBtnPos = true
+end
+
+local function initGarageLayer(garageLayer)
+	local winSize = getWinSize()
+	local initPos = if g_hasGarageBtnPos
+		then g_garageBtnPos
+		else Vector2.new(winSize.X * 0.85, winSize.Y * 0.85)
+
+	local menu = createMenu()
+	menu.Name = "garage-unlock-circle-menu"
+	menu.Position = initPos
+	garageLayer:AddChild(menu, 30)
+	garageLayer._menu = menu
+
+	rebuildGarageCircle(garageLayer)
+
+	local drag = createSingleButtonDragController(menu, g_garageBtnPos, function(pos, hasPos)
+		g_garageBtnPos = pos
+		g_hasGarageBtnPos = hasPos
+	end, 26)
+	if drag then
+		garageLayer:AddChild(drag, 31)
+	end
+
+	return true
+end
