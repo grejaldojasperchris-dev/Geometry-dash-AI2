@@ -193,6 +193,25 @@ namespace {
 }
 
 class $modify(ModPlayLayer, PlayLayer) {
+    void collectAllCoinsNow() {
+        if (!this->m_objects) return;
+        auto pPos = this->m_player1 ? this->m_player1->getPosition() : CCPoint{ 0.f, 0.f };
+        for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
+            auto* obj = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
+            if (!obj) continue;
+            if (obj->m_objectType == GameObjectType::UserCoin || obj->m_objectType == GameObjectType::SecretCoin) {
+                if (obj->isVisible()) {
+                    if (this->m_player1) {
+                        obj->setPosition(pPos);
+                    }
+                    if (auto* effectObj = dynamic_cast<EffectGameObject*>(obj)) {
+                        this->pickupItem(effectObj);
+                    }
+                }
+            }
+        }
+    }
+
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         if (g_noclipEnabled) {
             return;
@@ -200,20 +219,18 @@ class $modify(ModPlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(player, object);
     }
 
+    void levelComplete() {
+        if (g_autoCoinsEnabled) {
+            this->collectAllCoinsNow();
+        }
+        PlayLayer::levelComplete();
+    }
+
     void update(float dt) {
         PlayLayer::update(dt);
 
         if (g_autoCoinsEnabled && this->m_player1 && this->m_objects) {
-            auto pPos = this->m_player1->getPosition();
-            for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
-                auto* obj = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-                if (!obj) continue;
-                if (obj->m_objectType == GameObjectType::UserCoin || obj->m_objectType == GameObjectType::SecretCoin) {
-                    if (obj->isVisible()) {
-                        obj->setPosition(pPos);
-                    }
-                }
-            }
+            this->collectAllCoinsNow();
         }
     }
 };
@@ -223,6 +240,18 @@ class $modify(ModPauseLayer, PauseLayer) {
         bool m_panelOpen = false;
         CCNode* m_panelContainer = nullptr;
     };
+
+    void onEdit(CCObject* sender) {
+        auto* pl = GameManager::get()->getPlayLayer();
+        if (pl && pl->m_level) {
+            auto* scene = LevelEditorLayer::scene(pl->m_level, false);
+            if (scene) {
+                CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, scene));
+                return;
+            }
+        }
+        PauseLayer::onEdit(sender);
+    }
 
     void closePauseAndRun(const std::function<void(PlayLayer*)>& actionFn) {
         auto* pl = GameManager::get()->getPlayLayer();
