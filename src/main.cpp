@@ -1,6 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
 #include <Geode/modify/EditLevelLayer.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
@@ -56,7 +57,7 @@ public:
     CCNode* m_ref = nullptr;
     CCPoint* m_pos = nullptr;
     bool* m_has = nullptr;
-    float m_r = 25.f, m_rad = 25.f;
+    float m_r = 25.f;
     bool m_track = false, m_drag = false;
     CCPoint m_t0{}, m_p0{};
 
@@ -102,7 +103,7 @@ public:
 }
 
 class $modify(ModPlayLayer, PlayLayer) {
-    void collectCoins() {
+    void collectCoins(float dt = 0.016f) {
         if (!this->m_objects) return;
         auto pp = this->m_player1 ? this->m_player1->getPosition() : CCPoint{};
         for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
@@ -110,11 +111,18 @@ class $modify(ModPlayLayer, PlayLayer) {
             if (!obj) continue;
             if (obj->m_objectType == GameObjectType::UserCoin || obj->m_objectType == GameObjectType::SecretCoin) {
                 if (obj->isVisible() && !obj->m_hasBeenPickedUp) {
-                    if (this->m_player1) obj->setPosition(pp);
-                    this->destroySpecial(obj);
-                    if (auto* eo = dynamic_cast<EffectGameObject*>(obj)) this->pickupItem(eo);
+                    if (this->m_player1) {
+                        obj->setPosition(pp);
+                        this->collidedWithObject(this->m_player1, obj, nullptr, 0);
+                    }
+                    if (!obj->m_hasBeenPickedUp) {
+                        this->destroySpecial(obj);
+                    }
                 }
             }
+        }
+        if (this->m_player1) {
+            this->checkCollisions(this->m_player1, dt);
         }
     }
     void destroyPlayer(PlayerObject* p, GameObject* o) {
@@ -122,12 +130,12 @@ class $modify(ModPlayLayer, PlayLayer) {
         PlayLayer::destroyPlayer(p, o);
     }
     void levelComplete() {
-        if (g_coins) this->collectCoins();
+        if (g_coins) this->collectCoins(0.016f);
         PlayLayer::levelComplete();
     }
     void update(float dt) {
         PlayLayer::update(dt);
-        if (g_coins && this->m_player1 && this->m_objects) this->collectCoins();
+        if (g_coins && this->m_player1 && this->m_objects) this->collectCoins(dt);
     }
 };
 
@@ -150,44 +158,44 @@ class $modify(ModPauseLayer, PauseLayer) {
     void addEditorBtn() {
         auto* pl = GameManager::get()->getPlayLayer();
         if (!pl || !pl->m_level) return;
-        CCMenu* row = nullptr;
-        float ry = 0.f, minX = 999999.f;
-        bool found = false;
-        if (this->getChildren()) {
-            for (unsigned int i = 0; i < this->getChildrenCount(); ++i) {
-                auto* m = dynamic_cast<CCMenu*>(this->getChildren()->objectAtIndex(i));
-                if (!m || !m->getChildren() || m->getChildrenCount() < 2) continue;
-                float lx = 999999.f, ay = 0.f; int cnt = 0;
-                for (unsigned int j = 0; j < m->getChildrenCount(); ++j) {
-                    if (auto* it = dynamic_cast<CCNode*>(m->getChildren()->objectAtIndex(j))) {
-                        auto p = it->getPosition();
-                        if (p.x < lx) lx = p.x;
-                        ay += p.y; ++cnt;
-                    }
-                }
-                if (cnt >= 2 && std::abs(ay / cnt) < 40.f) {
-                    row = m; ry = ay / cnt; minX = lx; found = true; break;
-                }
-            }
-        }
+
         auto* spr = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
         if (!spr) spr = makeCircle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 26.f);
         if (!spr) return;
+
         auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCMenuItemSpriteExtra*) { this->openEditor(); });
         if (!btn) return;
         btn->setID("always-level-editor-btn");
-        if (found && row) {
-            btn->setPosition({ minX - 68.f, ry });
-            row->addChild(btn);
-        } else {
-            auto ws = CCDirector::get()->getWinSize();
-            auto* fm = CCMenu::create();
-            fm->setID("always-level-editor-menu");
-            fm->setPosition({ ws.width * 0.24f, ws.height * 0.52f });
-            btn->setPosition({});
-            fm->addChild(btn);
-            this->addChild(fm, 34);
+
+        if (auto* actionsMenu = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
+            float minX = 0.f;
+            float targetY = 0.f;
+            bool hasChild = false;
+            if (actionsMenu->getChildren()) {
+                for (unsigned int i = 0; i < actionsMenu->getChildrenCount(); ++i) {
+                    if (auto* ch = dynamic_cast<CCNode*>(actionsMenu->getChildren()->objectAtIndex(i))) {
+                        auto p = ch->getPosition();
+                        if (!hasChild || p.x < minX) {
+                            minX = p.x;
+                            targetY = p.y;
+                            hasChild = true;
+                        }
+                    }
+                }
+            }
+            btn->setPosition(hasChild ? CCPoint{ minX - 64.f, targetY } : CCPoint{ -160.f, 0.f });
+            actionsMenu->addChild(btn);
+            actionsMenu->updateLayout();
+            return;
         }
+
+        auto ws = CCDirector::get()->getWinSize();
+        auto* fm = CCMenu::create();
+        fm->setID("always-level-editor-menu");
+        fm->setPosition({ ws.width * 0.22f, ws.height * 0.50f });
+        btn->setPosition({});
+        fm->addChild(btn);
+        this->addChild(fm, 34);
     }
     void closeAndRun(const std::function<void(PlayLayer*)>& fn) {
         auto* pl = GameManager::get()->getPlayLayer();
