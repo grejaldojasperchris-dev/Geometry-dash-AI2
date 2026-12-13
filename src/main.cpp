@@ -98,17 +98,20 @@ void syncSpd(PlayLayer* pl) {
 
 class $modify(ModPlay, PlayLayer) {
     void grabCoins(float dt = 0.016f) {
-        if (!this->m_objects) return;
-        auto pp = this->m_player1 ? this->m_player1->getPosition() : CCPoint{};
+        if (!this->m_objects || !this->m_player1) return;
+        auto pp = this->m_player1->getPosition();
+        bool any = false;
         for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
             auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
             if (!o || (o->m_objectType != GameObjectType::UserCoin && o->m_objectType != GameObjectType::SecretCoin)) continue;
-            if (o->isVisible() && !o->m_hasBeenPickedUp) {
-                if (this->m_player1) { o->setPosition(pp); this->collidedWithObject(this->m_player1, o, nullptr, 0); }
-                if (!o->m_hasBeenPickedUp) this->destroySpecial(o);
+            if (o->isVisible()) {
+                o->setPosition(pp);
+                this->collidedWithObject(this->m_player1, o, nullptr, 0);
+                o->setVisible(false);
+                any = true;
             }
         }
-        if (this->m_player1) this->checkCollisions(this->m_player1, dt, g_nc);
+        if (any) this->checkCollisions(this->m_player1, dt, g_nc);
     }
     void destroyPlayer(PlayerObject* p, GameObject* o) { if (!g_nc) PlayLayer::destroyPlayer(p, o); }
     void levelComplete() { if (g_ac) grabCoins(0.016f); PlayLayer::levelComplete(); }
