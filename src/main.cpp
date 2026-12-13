@@ -7,17 +7,20 @@
 #include <Geode/modify/GameManager.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <string>
 
 using namespace geode::prelude;
 
 namespace {
-bool g_noclip = false, g_coins = false, g_noVerify = false, g_allIcons = false;
-CCPoint g_noclipPos{}, g_winPos{}, g_coinsPos{}, g_editPos{}, g_garagePos{};
-bool g_hasNoclipPos = false, g_hasWinPos = false, g_hasCoinsPos = false, g_hasEditPos = false, g_hasGaragePos = false;
+bool g_nc = false, g_ac = false, g_nv = false, g_ic = false, g_so = false;
+float g_spd = 1.f;
+std::string g_stxt = "1.5";
+CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pSet{}, g_pRst{}, g_pEd{}, g_pGar{};
+bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hSet = false, g_hRst = false, g_hEd = false, g_hGar = false;
 
-CCPoint clampPos(CCPoint p, CCNode* n, float rad = 26.f) {
+CCPoint clampP(CCPoint p, CCNode* n, float rad = 26.f) {
     auto ws = CCDirector::get()->getWinSize();
     float r = rad;
     if (n) {
@@ -26,322 +29,258 @@ CCPoint clampPos(CCPoint p, CCNode* n, float rad = 26.f) {
         if (m > 1.f) r = m * 0.5f;
     }
     r = std::min(r, std::min(ws.width, ws.height) * 0.4f);
-    float minX = r + 4.f, maxX = std::max(minX, ws.width - r - 4.f);
-    float minY = r + 4.f, maxY = std::max(minY, ws.height - r - 4.f);
-    return { std::clamp(p.x, minX, maxX), std::clamp(p.y, minY, maxY) };
+    float x0 = r + 4.f, x1 = std::max(x0, ws.width - r - 4.f);
+    float y0 = r + 4.f, y1 = std::max(y0, ws.height - r - 4.f);
+    return { std::clamp(p.x, x0, x1), std::clamp(p.y, y0, y1) };
 }
 
-CCNode* makeCircle(const std::string& txt, ccColor3B bg, ccColor3B fg, float r = 25.f) {
+CCNode* circle(const std::string& t, ccColor3B bg, ccColor3B fg, float r = 25.f) {
     auto* c = CCNode::create();
     float d = r * 2.f;
     c->setContentSize({ d, d });
     c->setAnchorPoint({ 0.5f, 0.5f });
     if (auto* dn = CCDrawNode::create()) {
         dn->drawCircle({ r, r }, r, { bg.r / 255.f, bg.g / 255.f, bg.b / 255.f, 0.92f }, 1.5f, { 1.f, 1.f, 1.f, 0.85f }, 24);
-        dn->setPosition({ 0.f, 0.f });
         c->addChild(dn, 1);
     }
-    if (auto* lbl = CCLabelBMFont::create(txt.c_str(), "bigFont.fnt")) {
-        lbl->setColor(fg);
-        lbl->setPosition({ r, r });
-        float w = lbl->getContentSize().width;
-        lbl->setScale(w > 0.f ? std::min(0.28f, (d * 0.82f) / w) : 0.28f);
-        c->addChild(lbl, 2);
+    if (auto* l = CCLabelBMFont::create(t.c_str(), "bigFont.fnt")) {
+        l->setColor(fg);
+        l->setPosition({ r, r });
+        float w = l->getContentSize().width;
+        l->setScale(w > 0.f ? std::min(0.28f, (d * 0.82f) / w) : 0.28f);
+        c->addChild(l, 2);
     }
     return c;
 }
 
-class DragCtrl : public CCLayer {
+class DragOne : public CCLayer {
 public:
-    CCMenu* m_menu = nullptr;
-    CCNode* m_ref = nullptr;
-    CCPoint* m_pos = nullptr;
-    bool* m_has = nullptr;
-    float m_r = 25.f;
-    bool m_track = false, m_drag = false;
-    CCPoint m_t0{}, m_p0{};
-
-    static DragCtrl* create(CCMenu* m, CCNode* ref, CCPoint* pos, bool* has, float r = 25.f) {
-        auto* ret = new DragCtrl();
-        if (ret && ret->init()) {
-            ret->autorelease();
-            ret->m_menu = m; ret->m_ref = ref; ret->m_pos = pos; ret->m_has = has; ret->m_r = r;
-            ret->setTouchEnabled(true);
-            return ret;
-        }
-        CC_SAFE_DELETE(ret);
-        return nullptr;
+    CCMenu* m_m = nullptr; CCNode* m_ref = nullptr; CCPoint* m_p = nullptr; bool* m_h = nullptr;
+    float m_r = 25.f; bool m_tr = false, m_dg = false; CCPoint m_t0{}, m_p0{};
+    static DragOne* create(CCMenu* m, CCNode* ref, CCPoint* p, bool* h, float r = 25.f) {
+        auto* o = new DragOne();
+        if (o && o->init()) { o->autorelease(); o->m_m = m; o->m_ref = ref; o->m_p = p; o->m_h = h; o->m_r = r; o->setTouchEnabled(true); return o; }
+        CC_SAFE_DELETE(o); return nullptr;
     }
     void registerWithTouchDispatcher() override { CCTouchDispatcher::get()->addTargetedDelegate(this, -600, false); }
     void onExit() override { CCTouchDispatcher::get()->removeDelegate(this); CCLayer::onExit(); }
     bool hit(CCTouch* t) {
-        if (!m_menu || !m_menu->isVisible()) return false;
-        auto lp = m_menu->convertToNodeSpace(t->getLocation());
+        if (!m_m || !m_m->isVisible()) return false;
+        auto lp = m_m->convertToNodeSpace(t->getLocation());
         float hr = m_r * 1.15f;
         return std::abs(lp.x) <= hr && std::abs(lp.y) <= hr;
     }
     bool ccTouchBegan(CCTouch* t, CCEvent*) override {
         if (!hit(t)) return false;
-        m_track = true; m_drag = false; m_t0 = t->getLocation(); m_p0 = m_menu->getPosition();
-        return true;
+        m_tr = true; m_dg = false; m_t0 = t->getLocation(); m_p0 = m_m->getPosition(); return true;
     }
     void ccTouchMoved(CCTouch* t, CCEvent*) override {
-        if (!m_track || !m_menu) return;
-        auto c = t->getLocation();
-        CCPoint d{ c.x - m_t0.x, c.y - m_t0.y };
-        if (std::hypot(d.x, d.y) > 10.f) m_drag = true;
-        if (m_drag) {
-            auto cl = clampPos({ m_p0.x + d.x, m_p0.y + d.y }, m_ref ? m_ref : m_menu, m_r);
-            m_menu->setPosition(cl);
-            if (m_pos) *m_pos = cl;
-            if (m_has) *m_has = true;
+        if (!m_tr || !m_m) return;
+        auto c = t->getLocation(); CCPoint d{ c.x - m_t0.x, c.y - m_t0.y };
+        if (std::hypot(d.x, d.y) > 10.f) m_dg = true;
+        if (m_dg) {
+            auto cl = clampP({ m_p0.x + d.x, m_p0.y + d.y }, m_ref ? m_ref : m_m, m_r);
+            m_m->setPosition(cl); if (m_p) *m_p = cl; if (m_h) *m_h = true;
         }
     }
-    void ccTouchEnded(CCTouch*, CCEvent*) override { m_track = m_drag = false; }
-    void ccTouchCancelled(CCTouch*, CCEvent*) override { m_track = m_drag = false; }
+    void ccTouchEnded(CCTouch*, CCEvent*) override { m_tr = m_dg = false; }
+    void ccTouchCancelled(CCTouch*, CCEvent*) override { m_tr = m_dg = false; }
 };
+
+void syncSpd(PlayLayer* pl) {
+    if (!pl) return;
+    float s = g_so ? g_spd : 1.f;
+    CCDirector::get()->getScheduler()->setTimeScale(s);
+    if (pl->m_player1) pl->m_player1->m_playerSpeed = s;
+    if (pl->m_player2) pl->m_player2->m_playerSpeed = s;
+}
 }
 
-class $modify(ModPlayLayer, PlayLayer) {
-    void collectCoins(float dt = 0.016f) {
+class $modify(ModPlay, PlayLayer) {
+    void grabCoins(float dt = 0.016f) {
         if (!this->m_objects) return;
         auto pp = this->m_player1 ? this->m_player1->getPosition() : CCPoint{};
         for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
-            auto* obj = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-            if (!obj) continue;
-            if (obj->m_objectType == GameObjectType::UserCoin || obj->m_objectType == GameObjectType::SecretCoin) {
-                if (obj->isVisible() && !obj->m_hasBeenPickedUp) {
-                    if (this->m_player1) {
-                        obj->setPosition(pp);
-                        this->collidedWithObject(this->m_player1, obj, nullptr, 0);
-                    }
-                    if (!obj->m_hasBeenPickedUp) {
-                        this->destroySpecial(obj);
-                    }
-                }
+            auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
+            if (!o || (o->m_objectType != GameObjectType::UserCoin && o->m_objectType != GameObjectType::SecretCoin)) continue;
+            if (o->isVisible() && !o->m_hasBeenPickedUp) {
+                if (this->m_player1) { o->setPosition(pp); this->collidedWithObject(this->m_player1, o, nullptr, 0); }
+                if (!o->m_hasBeenPickedUp) this->destroySpecial(o);
             }
         }
-        if (this->m_player1) {
-            this->checkCollisions(this->m_player1, dt);
-        }
+        if (this->m_player1) this->checkCollisions(this->m_player1, dt, g_nc);
     }
-    void destroyPlayer(PlayerObject* p, GameObject* o) {
-        if (g_noclip) return;
-        PlayLayer::destroyPlayer(p, o);
-    }
-    void levelComplete() {
-        if (g_coins) this->collectCoins(0.016f);
-        PlayLayer::levelComplete();
-    }
+    void destroyPlayer(PlayerObject* p, GameObject* o) { if (!g_nc) PlayLayer::destroyPlayer(p, o); }
+    void levelComplete() { if (g_ac) grabCoins(0.016f); PlayLayer::levelComplete(); }
     void update(float dt) {
         PlayLayer::update(dt);
-        if (g_coins && this->m_player1 && this->m_objects) this->collectCoins(dt);
+        if (g_so) {
+            CCDirector::get()->getScheduler()->setTimeScale(g_spd);
+            if (this->m_player1) this->m_player1->m_playerSpeed = g_spd;
+            if (this->m_player2) this->m_player2->m_playerSpeed = g_spd;
+        }
+        if (g_ac && this->m_player1 && this->m_objects) grabCoins(dt);
     }
 };
 
-class $modify(ModPauseLayer, PauseLayer) {
-    struct Fields { bool m_open = false; CCNode* m_panel = nullptr; };
+class $modify(ModPause, PauseLayer) {
+    struct Fields { bool open = false; CCNode* panel = nullptr; CCTextInputNode* inp = nullptr; };
 
-    void openEditor() {
-        if (auto* pl = GameManager::get()->getPlayLayer()) {
-            if (pl->m_level) {
-                if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) {
-                    CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
-                }
-            }
+    void goEditor() {
+        if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) {
+            if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
         }
     }
     void onEdit(CCObject* s) {
-        if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) { openEditor(); return; }
+        if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) { goEditor(); return; }
         PauseLayer::onEdit(s);
     }
-    void addEditorBtn() {
+    void addEdBtn() {
         auto* pl = GameManager::get()->getPlayLayer();
         if (!pl || !pl->m_level) return;
-
-        auto* spr = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
-        if (!spr) spr = makeCircle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 26.f);
-        if (!spr) return;
-
-        auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCMenuItemSpriteExtra*) { this->openEditor(); });
+        CCNode* vis = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
+        if (!vis) vis = circle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 26.f);
+        if (!vis) return;
+        auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) { goEditor(); });
         if (!btn) return;
         btn->setID("always-level-editor-btn");
-
-        if (auto* actionsMenu = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
-            float minX = 0.f;
-            float targetY = 0.f;
-            bool hasChild = false;
-            if (actionsMenu->getChildren()) {
-                for (unsigned int i = 0; i < actionsMenu->getChildrenCount(); ++i) {
-                    if (auto* ch = dynamic_cast<CCNode*>(actionsMenu->getChildren()->objectAtIndex(i))) {
+        if (auto* am = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
+            float mx = 0.f, ty = 0.f; bool hc = false;
+            if (am->getChildren()) {
+                for (unsigned int i = 0; i < am->getChildrenCount(); ++i) {
+                    if (auto* ch = dynamic_cast<CCNode*>(am->getChildren()->objectAtIndex(i))) {
                         auto p = ch->getPosition();
-                        if (!hasChild || p.x < minX) {
-                            minX = p.x;
-                            targetY = p.y;
-                            hasChild = true;
-                        }
+                        if (!hc || p.x < mx) { mx = p.x; ty = p.y; hc = true; }
                     }
                 }
             }
-            btn->setPosition(hasChild ? CCPoint{ minX - 64.f, targetY } : CCPoint{ -160.f, 0.f });
-            actionsMenu->addChild(btn);
-            actionsMenu->updateLayout();
-            return;
+            btn->setPosition(hc ? CCPoint{ mx - 64.f, ty } : CCPoint{ -160.f, 0.f });
+            am->addChild(btn); am->updateLayout(); return;
         }
-
         auto ws = CCDirector::get()->getWinSize();
-        auto* fm = CCMenu::create();
-        fm->setID("always-level-editor-menu");
+        auto* fm = CCMenu::create(); fm->setID("always-level-editor-menu");
         fm->setPosition({ ws.width * 0.22f, ws.height * 0.50f });
-        btn->setPosition({});
-        fm->addChild(btn);
-        this->addChild(fm, 34);
+        btn->setPosition({}); fm->addChild(btn); this->addChild(fm, 34);
     }
-    void closeAndRun(const std::function<void(PlayLayer*)>& fn) {
-        auto* pl = GameManager::get()->getPlayLayer();
-        this->onResume(nullptr);
-        if (fn) fn(pl);
+    void runAfterResume(const std::function<void(PlayLayer*)>& fn) {
+        auto* pl = GameManager::get()->getPlayLayer(); this->onResume(nullptr); if (fn) fn(pl);
     }
-    void addCircleBtn(CCNode* par, const std::string& id, const std::string& txt, ccColor3B bg, ccColor3B fg,
-                      CCPoint defPos, CCPoint* sp, bool* hp, float r, const std::function<void(CCMenuItemSpriteExtra*)>& cb) {
-        if (!par) return;
-        auto* vis = makeCircle(txt, bg, fg, r);
-        if (!vis) return;
-        auto* btn = CCMenuItemExt::createSpriteExtra(vis, cb);
-        if (!btn) return;
+    void addBtn(const std::string& id, const std::string& tx, ccColor3B bg, ccColor3B fg,
+                CCPoint dp, CCPoint* sp, bool* hp, float r, const std::function<void(CCMenuItemSpriteExtra*)>& cb) {
+        if (!m_fields->panel) return;
+        auto* vis = circle(tx, bg, fg, r); if (!vis) return;
+        auto* btn = CCMenuItemExt::createSpriteExtra(vis, cb); if (!btn) return;
         btn->setID(id); btn->setPosition({});
-        auto* menu = CCMenu::create();
-        menu->setID(id + "-menu");
-        menu->addChild(btn);
-        auto cl = clampPos((hp && *hp) ? *sp : defPos, vis, r);
-        menu->setPosition(cl);
-        if (sp) *sp = cl;
-        if (hp) *hp = true;
-        par->addChild(menu, 35);
-        if (auto* d = DragCtrl::create(menu, vis, sp, hp, r)) par->addChild(d, 36);
+        auto* m = CCMenu::create(); m->setID(id + "-menu"); m->addChild(btn);
+        auto cl = clampP((hp && *hp) ? *sp : dp, vis, r);
+        m->setPosition(cl); if (sp) *sp = cl; if (hp) *hp = true;
+        m_fields->panel->addChild(m, 35);
+        if (auto* d = DragOne::create(m, vis, sp, hp, r)) m_fields->panel->addChild(d, 36);
     }
-    void rebuildPanel() {
-        if (!m_fields->m_panel) return;
-        m_fields->m_panel->removeAllChildren();
-        m_fields->m_panel->setVisible(m_fields->m_open);
-        if (!m_fields->m_open) return;
-        auto ws = CCDirector::get()->getWinSize();
-        float r = 24.f;
-        addCircleBtn(m_fields->m_panel, "noclip-circle-btn", g_noclip ? "Noclip\nON" : "Noclip\nOFF",
-                     g_noclip ? ccColor3B{ 35, 130, 55 } : ccColor3B{ 130, 40, 40 },
-                     g_noclip ? ccColor3B{ 130, 255, 160 } : ccColor3B{ 255, 140, 140 },
-                     { ws.width * 0.62f, ws.height * 0.66f }, &g_noclipPos, &g_hasNoclipPos, r,
-                     [this](CCMenuItemSpriteExtra*) { g_noclip = !g_noclip; this->rebuildPanel(); });
-        addCircleBtn(m_fields->m_panel, "win-circle-btn", "Win",
-                     { 35, 105, 155 }, { 150, 230, 255 },
-                     { ws.width * 0.74f, ws.height * 0.66f }, &g_winPos, &g_hasWinPos, r,
-                     [this](CCMenuItemSpriteExtra*) { this->closeAndRun([](PlayLayer* pl) { if (pl) pl->levelComplete(); }); });
-        addCircleBtn(m_fields->m_panel, "coins-circle-btn", g_coins ? "Coins\nON" : "Coins\nOFF",
-                     g_coins ? ccColor3B{ 135, 115, 25 } : ccColor3B{ 95, 50, 50 },
-                     g_coins ? ccColor3B{ 255, 235, 120 } : ccColor3B{ 255, 155, 155 },
-                     { ws.width * 0.86f, ws.height * 0.66f }, &g_coinsPos, &g_hasCoinsPos, r,
-                     [this](CCMenuItemSpriteExtra*) { g_coins = !g_coins; this->rebuildPanel(); });
+    void rebuild() {
+        if (!m_fields->panel) return;
+        m_fields->panel->removeAllChildren();
+        m_fields->panel->setVisible(m_fields->open);
+        m_fields->inp = nullptr;
+        if (!m_fields->open) return;
+        auto ws = CCDirector::get()->getWinSize(); float r = 24.f;
+        addBtn("nc-btn", g_nc ? "Noclip\nON" : "Noclip\nOFF", g_nc ? ccColor3B{35,130,55} : ccColor3B{130,40,40},
+               g_nc ? ccColor3B{130,255,160} : ccColor3B{255,140,140}, {ws.width*0.62f, ws.height*0.66f}, &g_pNc, &g_hNc, r,
+               [this](CCMenuItemSpriteExtra*) { g_nc = !g_nc; rebuild(); });
+        addBtn("win-btn", "Win", {35,105,155}, {150,230,255}, {ws.width*0.74f, ws.height*0.66f}, &g_pWin, &g_hWin, r,
+               [this](CCMenuItemSpriteExtra*) { runAfterResume([](PlayLayer* pl) { if (pl) pl->levelComplete(); }); });
+        addBtn("coin-btn", g_ac ? "Coins\nON" : "Coins\nOFF", g_ac ? ccColor3B{135,115,25} : ccColor3B{95,50,50},
+               g_ac ? ccColor3B{255,235,120} : ccColor3B{255,155,155}, {ws.width*0.86f, ws.height*0.66f}, &g_pCoin, &g_hCoin, r,
+               [this](CCMenuItemSpriteExtra*) { g_ac = !g_ac; rebuild(); });
+        if (auto* bg = CCSprite::create("square02_small.png")) {
+            bg->setScaleX(1.35f); bg->setScaleY(0.75f); bg->setOpacity(180);
+            auto bp = clampP({ws.width*0.62f, ws.height*0.44f}, bg, 22.f);
+            bg->setPosition(bp); m_fields->panel->addChild(bg, 34);
+            if (auto* in = CCTextInputNode::create(68.f, 24.f, "Speed", "bigFont.fnt")) {
+                in->setString(g_stxt.c_str()); in->setPosition(bp); m_fields->panel->addChild(in, 35); m_fields->inp = in;
+            }
+        }
+        addBtn("set-spd-btn", "Set\nSpd", {45,125,110}, {140,255,235}, {ws.width*0.75f, ws.height*0.44f}, &g_pSet, &g_hSet, r,
+               [this](CCMenuItemSpriteExtra*) {
+                   if (m_fields->inp && m_fields->inp->getString() && m_fields->inp->getString()[0]) g_stxt = m_fields->inp->getString();
+                   float v = std::strtof(g_stxt.c_str(), nullptr);
+                   if (v > 0.05f && v <= 10.f) { g_spd = v; g_so = true; }
+                   runAfterResume([](PlayLayer* pl) { syncSpd(pl); });
+               });
+        addBtn("rst-spd-btn", "Reset\nSpd", {120,75,40}, {255,200,140}, {ws.width*0.87f, ws.height*0.44f}, &g_pRst, &g_hRst, r,
+               [this](CCMenuItemSpriteExtra*) { g_spd = 1.f; g_so = false; g_stxt = "1.0"; runAfterResume([](PlayLayer* pl) { syncSpd(pl); }); });
     }
     void customSetup() {
-        PauseLayer::customSetup();
-        addEditorBtn();
+        PauseLayer::customSetup(); addEdBtn();
         auto ws = CCDirector::get()->getWinSize();
         auto* spr = CCSprite::createWithSpriteFrameName("GJ_optionsBtn_001.png");
         if (!spr) spr = CCSprite::create("GJ_button_01.png");
         if (spr) {
             spr->setScale(0.75f);
-            if (auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCMenuItemSpriteExtra*) {
-                m_fields->m_open = !m_fields->m_open; this->rebuildPanel();
-            })) {
+            if (auto* btn = CCMenuItemExt::createSpriteExtra(spr, [this](CCMenuItemSpriteExtra*) { m_fields->open = !m_fields->open; rebuild(); })) {
                 btn->setID("pause-mod-settings-btn");
-                auto* fm = CCMenu::create();
-                fm->setID("pause-mod-settings-menu");
-                fm->setPosition(clampPos({ ws.width * 0.88f, ws.height * 0.82f }, spr, 24.f));
-                fm->addChild(btn);
-                this->addChild(fm, 34);
+                auto* fm = CCMenu::create(); fm->setID("pause-mod-settings-menu");
+                fm->setPosition(clampP({ws.width*0.88f, ws.height*0.82f}, spr, 24.f));
+                fm->addChild(btn); this->addChild(fm, 34);
             }
         }
-        auto* p = CCNode::create();
-        p->setID("pause-mod-panel");
-        p->setVisible(false);
-        this->addChild(p, 35);
-        m_fields->m_panel = p;
+        auto* p = CCNode::create(); p->setID("pause-mod-panel"); p->setVisible(false);
+        this->addChild(p, 35); m_fields->panel = p;
     }
 };
 
-class $modify(NoVerifyEditLevelLayer, EditLevelLayer) {
-    struct Fields { CCMenu* m_menu = nullptr; };
-    void rebuildEdit() {
-        if (!m_fields->m_menu) return;
-        m_fields->m_menu->removeAllChildren();
-        float r = 26.f;
-        auto* vis = makeCircle(g_noVerify ? "NoVer\nON" : "NoVer\nOFF",
-                               g_noVerify ? ccColor3B{ 35, 130, 55 } : ccColor3B{ 130, 40, 40 },
-                               g_noVerify ? ccColor3B{ 130, 255, 160 } : ccColor3B{ 255, 140, 140 }, r);
+class $modify(ModEdit, EditLevelLayer) {
+    struct Fields { CCMenu* m = nullptr; };
+    void rebuildEd() {
+        if (!m_fields->m) return; m_fields->m->removeAllChildren(); float r = 26.f;
+        auto* vis = circle(g_nv ? "NoVer\nON" : "NoVer\nOFF", g_nv ? ccColor3B{35,130,55} : ccColor3B{130,40,40},
+                           g_nv ? ccColor3B{130,255,160} : ccColor3B{255,140,140}, r);
         if (!vis) return;
         auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) {
-            g_noVerify = !g_noVerify;
-            if (this->m_level && g_noVerify) this->m_level->m_isVerified = true;
-            this->rebuildEdit();
+            g_nv = !g_nv; if (this->m_level && g_nv) this->m_level->m_isVerified = true; rebuildEd();
         });
         if (!btn) return;
-        btn->setID("no-verify-circle-btn"); btn->setPosition({});
-        m_fields->m_menu->addChild(btn);
-        auto cl = clampPos(m_fields->m_menu->getPosition(), vis, r);
-        m_fields->m_menu->setPosition(cl);
-        g_editPos = cl; g_hasEditPos = true;
+        btn->setID("no-verify-circle-btn"); btn->setPosition({}); m_fields->m->addChild(btn);
+        auto cl = clampP(m_fields->m->getPosition(), vis, r);
+        m_fields->m->setPosition(cl); g_pEd = cl; g_hEd = true;
     }
-    bool init(GJGameLevel* lvl) {
-        if (!EditLevelLayer::init(lvl)) return false;
-        if (this->m_level && g_noVerify) this->m_level->m_isVerified = true;
+    bool init(GJGameLevel* l) {
+        if (!EditLevelLayer::init(l)) return false;
+        if (this->m_level && g_nv) this->m_level->m_isVerified = true;
         auto ws = CCDirector::get()->getWinSize();
-        auto* m = CCMenu::create();
-        m->setID("edit-noverify-circle-menu");
-        m->setPosition(g_hasEditPos ? g_editPos : CCPoint{ ws.width * 0.85f, ws.height * 0.25f });
-        this->addChild(m, 30);
-        m_fields->m_menu = m;
-        rebuildEdit();
-        if (auto* d = DragCtrl::create(m, m, &g_editPos, &g_hasEditPos, 26.f)) this->addChild(d, 31);
+        auto* m = CCMenu::create(); m->setID("edit-noverify-circle-menu");
+        m->setPosition(g_hEd ? g_pEd : CCPoint{ws.width*0.85f, ws.height*0.25f});
+        this->addChild(m, 30); m_fields->m = m; rebuildEd();
+        if (auto* d = DragOne::create(m, m, &g_pEd, &g_hEd, 26.f)) this->addChild(d, 31);
         return true;
     }
 };
 
-class $modify(UnlockIconsGameManager, GameManager) {
-    bool isIconUnlocked(int id, IconType t) { return g_allIcons ? true : GameManager::isIconUnlocked(id, t); }
-    bool isColorUnlocked(int id, UnlockType t) { return g_allIcons ? true : GameManager::isColorUnlocked(id, t); }
+class $modify(ModGM, GameManager) {
+    bool isIconUnlocked(int id, IconType t) { return g_ic ? true : GameManager::isIconUnlocked(id, t); }
+    bool isColorUnlocked(int id, UnlockType t) { return g_ic ? true : GameManager::isColorUnlocked(id, t); }
 };
 
-class $modify(UnlockIconsGarageLayer, GJGarageLayer) {
-    struct Fields { CCMenu* m_menu = nullptr; };
-    void rebuildGarage() {
-        if (!m_fields->m_menu) return;
-        m_fields->m_menu->removeAllChildren();
-        float r = 26.f;
-        auto* vis = makeCircle(g_allIcons ? "Icons\nON" : "Icons\nOFF",
-                               g_allIcons ? ccColor3B{ 35, 130, 55 } : ccColor3B{ 130, 40, 40 },
-                               g_allIcons ? ccColor3B{ 130, 255, 160 } : ccColor3B{ 255, 140, 140 }, r);
+class $modify(ModGarage, GJGarageLayer) {
+    struct Fields { CCMenu* m = nullptr; };
+    void rebuildGar() {
+        if (!m_fields->m) return; m_fields->m->removeAllChildren(); float r = 26.f;
+        auto* vis = circle(g_ic ? "Icons\nON" : "Icons\nOFF", g_ic ? ccColor3B{35,130,55} : ccColor3B{130,40,40},
+                           g_ic ? ccColor3B{130,255,160} : ccColor3B{255,140,140}, r);
         if (!vis) return;
-        auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) {
-            g_allIcons = !g_allIcons;
-            this->rebuildGarage();
-        });
+        auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) { g_ic = !g_ic; rebuildGar(); });
         if (!btn) return;
-        btn->setID("all-icons-circle-btn"); btn->setPosition({});
-        m_fields->m_menu->addChild(btn);
-        auto cl = clampPos(m_fields->m_menu->getPosition(), vis, r);
-        m_fields->m_menu->setPosition(cl);
-        g_garagePos = cl; g_hasGaragePos = true;
+        btn->setID("all-icons-circle-btn"); btn->setPosition({}); m_fields->m->addChild(btn);
+        auto cl = clampP(m_fields->m->getPosition(), vis, r);
+        m_fields->m->setPosition(cl); g_pGar = cl; g_hGar = true;
     }
     bool init() {
         if (!GJGarageLayer::init()) return false;
         auto ws = CCDirector::get()->getWinSize();
-        auto* m = CCMenu::create();
-        m->setID("garage-unlock-circle-menu");
-        m->setPosition(g_hasGaragePos ? g_garagePos : CCPoint{ ws.width * 0.85f, ws.height * 0.85f });
-        this->addChild(m, 30);
-        m_fields->m_menu = m;
-        rebuildGarage();
-        if (auto* d = DragCtrl::create(m, m, &g_garagePos, &g_hasGaragePos, 26.f)) this->addChild(d, 31);
+        auto* m = CCMenu::create(); m->setID("garage-unlock-circle-menu");
+        m->setPosition(g_hGar ? g_pGar : CCPoint{ws.width*0.85f, ws.height*0.85f});
+        this->addChild(m, 30); m_fields->m = m; rebuildGar();
+        if (auto* d = DragOne::create(m, m, &g_pGar, &g_hGar, 26.f)) this->addChild(d, 31);
         return true;
     }
 };
