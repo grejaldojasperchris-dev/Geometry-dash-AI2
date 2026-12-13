@@ -202,7 +202,10 @@ class $modify(ModPause, PauseLayer) {
         }
         addBtn("set-spd-btn", "Set\nSpd", {45,125,110}, {140,255,235}, {ws.width*0.75f, ws.height*0.44f}, &g_pSet, &g_hSet, r,
                [this](CCMenuItemSpriteExtra*) {
-                   if (m_fields->inp && m_fields->inp->getString() && m_fields->inp->getString()[0]) g_stxt = m_fields->inp->getString();
+                   if (m_fields->inp) {
+                       std::string raw = m_fields->inp->getString();
+                       if (!raw.empty()) g_stxt = raw;
+                   }
                    float v = std::strtof(g_stxt.c_str(), nullptr);
                    if (v > 0.05f && v <= 10.f) { g_spd = v; g_so = true; }
                    runAfterResume([](PlayLayer* pl) { syncSpd(pl); });
