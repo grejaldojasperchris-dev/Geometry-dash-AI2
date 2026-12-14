@@ -7,10 +7,10 @@
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <functional>
 #include <string>
+#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -18,6 +18,7 @@ namespace {
 bool g_nc = false, g_ac = false, g_nv = false, g_ic = false;
 CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pEd{}, g_pGar{};
 bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hEd = false, g_hGar = false;
+std::unordered_set<GameObject*> g_snappedCoins;
 
 void saveToggles() {
     auto* mod = Mod::get();
@@ -104,51 +105,26 @@ public:
     void ccTouchCancelled(CCTouch*, CCEvent*) override { m_tr = m_dg = false; }
 };
 
-std::string lowerStr(std::string s) {
-    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return s;
-}
-
-void collectLabelsAndEnable(CCNode* node, bool& matchedSave) {
+void forceEnableAllMenuItems(CCNode* node) {
     if (!node) return;
     if (auto* item = dynamic_cast<CCMenuItem*>(node)) {
-        bool localSave = matchedSave;
-        if (auto* lbl = dynamic_cast<CCLabelBMFont*>(node)) {
-            std::string low = lowerStr(lbl->getString() ? lbl->getString() : "");
-            if (low.find("save") != std::string::npos) localSave = true;
-        }
-        if (node->getChildren()) {
-            for (unsigned int i = 0; i < node->getChildrenCount(); ++i) {
-                auto* ch = dynamic_cast<CCNode*>(node->getChildren()->objectAtIndex(i));
-                if (auto* lbl = dynamic_cast<CCLabelBMFont*>(ch)) {
-                    std::string low = lowerStr(lbl->getString() ? lbl->getString() : "");
-                    if (low.find("save") != std::string::npos) localSave = true;
-                }
-            }
-        }
-        if (localSave) {
-            item->setEnabled(true);
-            if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(item)) {
-                rgba->setOpacity(255);
-                rgba->setColor(ccColor3B{ 255, 255, 255 });
-            }
+        item->setEnabled(true);
+        if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(item)) {
+            rgba->setOpacity(255);
+            rgba->setColor(ccColor3B{ 255, 255, 255 });
         }
     }
     if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(node)) {
-        if (matchedSave) {
+        if (!dynamic_cast<CCMenu*>(node) && !dynamic_cast<CCLayer*>(node)) {
             rgba->setOpacity(255);
             rgba->setColor(ccColor3B{ 255, 255, 255 });
         }
     }
     if (node->getChildren()) {
         for (unsigned int i = 0; i < node->getChildrenCount(); ++i) {
-            auto* ch = dynamic_cast<CCNode*>(node->getChildren()->objectAtIndex(i));
-            bool nextSave = matchedSave;
-            if (auto* lbl = dynamic_cast<CCLabelBMFont*>(ch)) {
-                std::string low = lowerStr(lbl->getString() ? lbl->getString() : "");
-                if (low.find("save") != std::string::npos) nextSave = true;
+            if (auto* ch = dynamic_cast<CCNode*>(node->getChildren()->objectAtIndex(i))) {
+                forceEnableAllMenuItems(ch);
             }
-            collectLabelsAndEnable(ch, nextSave);
         }
     }
 }
@@ -159,6 +135,20 @@ bool isCoinObj(GameObject* o) {
     int id = o->m_objectID;
     return id == 142 || id == 1329;
 }
+
+void pullCoinsToPlayer(PlayLayer* pl) {
+    if (!g_ac || !pl || !pl->m_player1 || !pl->m_objects) return;
+    auto pp1 = pl->m_player1->getPosition();
+    auto pp2 = pl->m_player2 ? pl->m_player2->getPosition() : pp1;
+    for (unsigned int i = 0; i < pl->m_objects->count(); ++i) {
+        auto* o = dynamic_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
+        if (!isCoinObj(o)) continue;
+        if (!o->isVisible()) continue;
+        if (g_snappedCoins.count(o)) continue;
+        o->setPosition((i % 2 == 1 && pl->m_player2) ? pp2 : pp1);
+        g_snappedCoins.insert(o);
+    }
+}
 }
 
 $on_mod(Loaded) {
@@ -166,35 +156,42 @@ $on_mod(Loaded) {
 }
 
 class $modify(ModEditorPause, EditorPauseLayer) {
-    void unlockSaveButtons() {
-        bool flag = false;
-        collectLabelsAndEnable(this, flag);
+    void unlockAll(LevelEditorLayer* editor = nullptr) {
+        if (editor && editor->m_level) {
+            editor->m_level->m_isEditable = true;
+        }
+        forceEnableAllMenuItems(this);
     }
     bool init(LevelEditorLayer* editor) {
         if (!EditorPauseLayer::init(editor)) return false;
-        unlockSaveButtons();
+        unlockAll(editor);
         return true;
+    }
+    void customSetup() {
+        EditorPauseLayer::customSetup();
+        unlockAll(this->m_editorLayer);
     }
     void update(float dt) {
         EditorPauseLayer::update(dt);
-        unlockSaveButtons();
+        unlockAll(this->m_editorLayer);
     }
 };
 
 class $modify(ModPlay, PlayLayer) {
-    void destroyPlayer(PlayerObject* p, GameObject* o) { if (!g_nc) PlayLayer::destroyPlayer(p, o); }
+    void resetLevel() {
+        g_snappedCoins.clear();
+        PlayLayer::resetLevel();
+    }
+    void levelComplete() {
+        pullCoinsToPlayer(this);
+        PlayLayer::levelComplete();
+    }
+    void destroyPlayer(PlayerObject* p, GameObject* o) {
+        if (!g_nc) PlayLayer::destroyPlayer(p, o);
+    }
     void update(float dt) {
+        pullCoinsToPlayer(this);
         PlayLayer::update(dt);
-        if (g_ac && this->m_player1 && this->m_objects) {
-            auto pp1 = this->m_player1->getPosition();
-            auto pp2 = this->m_player2 ? this->m_player2->getPosition() : pp1;
-            for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
-                auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-                if (isCoinObj(o) && o->isVisible()) {
-                    o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
-                }
-            }
-        }
     }
 };
 
