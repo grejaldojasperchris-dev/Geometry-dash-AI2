@@ -15,15 +15,14 @@
 using namespace geode::prelude;
 
 namespace {
-bool g_nc = false, g_ac = false, g_nv = false, g_ic = false;
-CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pEd{}, g_pGar{};
-bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hEd = false, g_hGar = false;
+bool g_nc = false, g_nv = false, g_ic = false;
+CCPoint g_pNc{}, g_pWin{}, g_pCopy{}, g_pEd{}, g_pGar{};
+bool g_hNc = false, g_hWin = false, g_hCopy = false, g_hEd = false, g_hGar = false;
 
 void saveToggles() {
     auto* mod = Mod::get();
     if (!mod) return;
     mod->setSavedValue("noclip", g_nc);
-    mod->setSavedValue("auto_coins", g_ac);
     mod->setSavedValue("no_verify", g_nv);
     mod->setSavedValue("unlock_icons", g_ic);
 }
@@ -32,19 +31,35 @@ void loadToggles() {
     auto* mod = Mod::get();
     if (!mod) return;
     g_nc = mod->getSavedValue<bool>("noclip", false);
-    g_ac = mod->getSavedValue<bool>("auto_coins", false);
     g_nv = mod->getSavedValue<bool>("no_verify", false);
     g_ic = mod->getSavedValue<bool>("unlock_icons", false);
 }
 
 void ensureLevelInLocalManager(GJGameLevel* lvl) {
     if (!lvl) return;
+    lvl->m_levelType = GJLevelType::Editor;
     lvl->m_isEditable = true;
     if (g_nv) lvl->m_isVerified = true;
+
     if (auto* llm = LocalLevelManager::get(); llm && llm->m_localLevels) {
         if (!llm->m_localLevels->containsObject(lvl)) {
             llm->m_localLevels->insertObject(lvl, 0);
         }
+        int maxId = 0;
+        for (unsigned int i = 0; i < llm->m_localLevels->count(); ++i) {
+            if (auto* other = dynamic_cast<GJGameLevel*>(llm->m_localLevels->objectAtIndex(i))) {
+                if (other->m_localID > maxId) maxId = other->m_localID;
+            }
+        }
+        if (lvl->m_localID <= 0) {
+            lvl->m_localID = maxId + 1;
+        }
+    }
+}
+
+void flushSave() {
+    if (auto* gm = GameManager::get()) {
+        gm->saveGame();
     }
 }
 
@@ -137,14 +152,7 @@ void makeLevelWritable(LevelEditorLayer* editor) {
     ensureLevelInLocalManager(editor->m_level);
 }
 
-bool isCoinObj(GameObject* o) {
-    if (!o) return false;
-    if (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) return true;
-    int id = o->m_objectID;
-    return id == 142 || id == 1329;
-}
-
-GJGameLevel* createEditableClone(GJGameLevel* src) {
+GJGameLevel* createEditableClone(GJGameLevel* src, const std::string& suffix = " (Copy)") {
     if (!src) return nullptr;
     auto* copy = GJGameLevel::create();
     if (!copy) return nullptr;
@@ -154,7 +162,7 @@ GJGameLevel* createEditableClone(GJGameLevel* src) {
     std::string descStr = src->m_levelDesc;
     std::string dataStr = src->m_levelString;
 
-    copy->m_levelName = nameStr + " (Edit)";
+    copy->m_levelName = nameStr + suffix;
     copy->m_creatorName = creatorStr;
     copy->m_levelDesc = descStr;
     copy->m_levelString = dataStr;
@@ -169,6 +177,7 @@ GJGameLevel* createEditableClone(GJGameLevel* src) {
     copy->m_isVerified = g_nv ? true : false;
 
     ensureLevelInLocalManager(copy);
+    flushSave();
     return copy;
 }
 }
@@ -194,46 +203,45 @@ class $modify(ModEditorPause, EditorPauseLayer) {
     void onSave(CCObject* sender) {
         unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSave(sender);
+        unlockAll(this->m_editorLayer);
+        flushSave();
     }
     void onSaveAndPlay(CCObject* sender) {
         unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSaveAndPlay(sender);
+        flushSave();
     }
     void onSaveAndExit(CCObject* sender) {
         unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSaveAndExit(sender);
+        flushSave();
     }
 };
 
 class $modify(ModPlay, PlayLayer) {
-    void teleportCoinsToPlayer() {
-        if (!g_ac || !this->m_player1 || !this->m_objects) return;
-        auto pp1 = this->m_player1->getPosition();
-        auto pp2 = this->m_player2 ? this->m_player2->getPosition() : pp1;
-
-        for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
-            auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-            if (!isCoinObj(o)) continue;
-            if (!o->isVisible()) continue;
-
-            o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
-        }
-    }
-
     void levelComplete() {
-        teleportCoinsToPlayer();
+        auto* lvl = this->m_level;
+        bool wasEditable = false;
+        GJLevelType prevType = GJLevelType::Saved;
+
+        if (lvl && (lvl->m_isEditable || lvl->m_levelType == GJLevelType::Editor)) {
+            wasEditable = lvl->m_isEditable;
+            prevType = lvl->m_levelType;
+            lvl->m_isEditable = false;
+            lvl->m_levelType = GJLevelType::Saved;
+        }
+
         PlayLayer::levelComplete();
+
+        if (lvl && wasEditable) {
+            lvl->m_isEditable = true;
+            lvl->m_levelType = prevType;
+            flushSave();
+        }
     }
 
     void destroyPlayer(PlayerObject* p, GameObject* o) {
         if (!g_nc) PlayLayer::destroyPlayer(p, o);
-    }
-
-    void update(float dt) {
-        PlayLayer::update(dt);
-        if (g_ac) {
-            teleportCoinsToPlayer();
-        }
     }
 };
 
@@ -246,14 +254,30 @@ class $modify(ModPause, PauseLayer) {
 
         GJGameLevel* target = pl->m_level;
         if (target->m_levelType != GJLevelType::Editor || !target->m_isEditable) {
-            if (auto* cloned = createEditableClone(target)) {
+            if (auto* cloned = createEditableClone(target, " (Edit)")) {
                 target = cloned;
             }
         }
         ensureLevelInLocalManager(target);
+        flushSave();
 
         if (auto* sc = LevelEditorLayer::scene(target, false)) {
             CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
+        }
+    }
+
+    void copyCurrentLevelToMyLevels() {
+        auto* pl = GameManager::get()->getPlayLayer();
+        if (!pl || !pl->m_level) return;
+
+        createEditableClone(pl->m_level, " (Copy)");
+        if (auto* l = CCLabelBMFont::create("Copied!", "bigFont.fnt")) {
+            auto ws = CCDirector::get()->getWinSize();
+            l->setPosition({ ws.width * 0.5f, ws.height * 0.85f });
+            l->setScale(0.5f);
+            l->setColor({ 130, 255, 160 });
+            this->addChild(l, 50);
+            l->runAction(CCSequence::create(CCDelayTime::create(1.0f), CCFadeOut::create(0.3f), CCRemoveSelf::create(), nullptr));
         }
     }
 
@@ -309,9 +333,8 @@ class $modify(ModPause, PauseLayer) {
                [this](CCMenuItemSpriteExtra*) { g_nc = !g_nc; saveToggles(); rebuild(); });
         addBtn("win-btn", "Win", {35,105,155}, {150,230,255}, {ws.width*0.74f, ws.height*0.66f}, &g_pWin, &g_hWin, r,
                [this](CCMenuItemSpriteExtra*) { runAfterResume([](PlayLayer* pl) { if (pl) pl->levelComplete(); }); });
-        addBtn("coin-btn", g_ac ? "Coins\nON" : "Coins\nOFF", g_ac ? ccColor3B{135,115,25} : ccColor3B{95,50,50},
-               g_ac ? ccColor3B{255,235,120} : ccColor3B{255,155,155}, {ws.width*0.86f, ws.height*0.66f}, &g_pCoin, &g_hCoin, r,
-               [this](CCMenuItemSpriteExtra*) { g_ac = !g_ac; saveToggles(); rebuild(); });
+        addBtn("copy-btn", "Copy", {120,75,165}, {235,200,255}, {ws.width*0.86f, ws.height*0.66f}, &g_pCopy, &g_hCopy, r,
+               [this](CCMenuItemSpriteExtra*) { copyCurrentLevelToMyLevels(); });
     }
 
     void customSetup() {
