@@ -142,10 +142,15 @@ GJGameLevel* createEditableClone(GJGameLevel* src) {
     auto* copy = GJGameLevel::create();
     if (!copy) return nullptr;
 
-    copy->m_levelName = src->m_levelName + " (Edit)";
-    copy->m_creatorName = src->m_creatorName;
-    copy->m_levelDesc = src->m_levelDesc;
-    copy->m_levelString = src->m_levelString;
+    std::string nameStr = src->m_levelName;
+    std::string creatorStr = src->m_creatorName;
+    std::string descStr = src->m_levelDesc;
+    std::string dataStr = src->m_levelString;
+
+    copy->m_levelName = nameStr + " (Edit)";
+    copy->m_creatorName = creatorStr;
+    copy->m_levelDesc = descStr;
+    copy->m_levelString = dataStr;
     copy->m_audioTrack = src->m_audioTrack;
     copy->m_songID = src->m_songID;
     copy->m_levelLength = src->m_levelLength;
