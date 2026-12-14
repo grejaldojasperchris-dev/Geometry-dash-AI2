@@ -45,21 +45,12 @@ void ensureLevelInLocalManager(GJGameLevel* lvl) {
         if (!llm->m_localLevels->containsObject(lvl)) {
             llm->m_localLevels->insertObject(lvl, 0);
         }
-        int maxId = 0;
-        for (unsigned int i = 0; i < llm->m_localLevels->count(); ++i) {
-            if (auto* other = dynamic_cast<GJGameLevel*>(llm->m_localLevels->objectAtIndex(i))) {
-                if (other->m_localID > maxId) maxId = other->m_localID;
-            }
-        }
-        if (lvl->m_localID <= 0) {
-            lvl->m_localID = maxId + 1;
-        }
     }
 }
 
 void flushSave() {
-    if (auto* gm = GameManager::get()) {
-        gm->saveGame();
+    if (auto* app = AppDelegate::get()) {
+        app->trySaveGame(true);
     }
 }
 
