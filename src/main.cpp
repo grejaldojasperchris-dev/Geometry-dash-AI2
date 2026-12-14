@@ -7,18 +7,15 @@
 #include <Geode/modify/GameManager.hpp>
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 #include <string>
 
 using namespace geode::prelude;
 
 namespace {
-bool g_nc = false, g_ac = false, g_nv = false, g_ic = false, g_so = false;
-float g_spd = 1.f;
-std::string g_stxt = "1.5";
-CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pSet{}, g_pRst{}, g_pEd{}, g_pGar{};
-bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hSet = false, g_hRst = false, g_hEd = false, g_hGar = false;
+bool g_nc = false, g_ac = false, g_nv = false, g_ic = false;
+CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pEd{}, g_pGar{};
+bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hEd = false, g_hGar = false;
 
 CCPoint clampP(CCPoint p, CCNode* n, float rad = 26.f) {
     auto ws = CCDirector::get()->getWinSize();
@@ -86,57 +83,33 @@ public:
     void ccTouchEnded(CCTouch*, CCEvent*) override { m_tr = m_dg = false; }
     void ccTouchCancelled(CCTouch*, CCEvent*) override { m_tr = m_dg = false; }
 };
-
-void syncSpd(PlayLayer* pl) {
-    if (!pl) return;
-    float s = g_so ? g_spd : 1.f;
-    CCDirector::get()->getScheduler()->setTimeScale(s);
-    if (pl->m_player1) pl->m_player1->m_playerSpeed = s;
-    if (pl->m_player2) pl->m_player2->m_playerSpeed = s;
-}
 }
 
 class $modify(ModPlay, PlayLayer) {
-    void grabCoins(float dt = 0.016f) {
-        if (!this->m_objects || !this->m_player1) return;
-        auto pp = this->m_player1->getPosition();
-        bool any = false;
-        for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
-            auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-            if (!o || (o->m_objectType != GameObjectType::UserCoin && o->m_objectType != GameObjectType::SecretCoin)) continue;
-            if (o->isVisible()) {
-                o->setPosition(pp);
-                this->collidedWithObject(this->m_player1, o, nullptr, 0);
-                o->setVisible(false);
-                any = true;
-            }
-        }
-        if (any) this->checkCollisions(this->m_player1, dt, g_nc);
-    }
     void destroyPlayer(PlayerObject* p, GameObject* o) { if (!g_nc) PlayLayer::destroyPlayer(p, o); }
-    void levelComplete() { if (g_ac) grabCoins(0.016f); PlayLayer::levelComplete(); }
     void update(float dt) {
         PlayLayer::update(dt);
-        if (g_so) {
-            CCDirector::get()->getScheduler()->setTimeScale(g_spd);
-            if (this->m_player1) this->m_player1->m_playerSpeed = g_spd;
-            if (this->m_player2) this->m_player2->m_playerSpeed = g_spd;
+        if (g_ac && this->m_player1 && this->m_objects) {
+            auto pp = this->m_player1->getPosition();
+            for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
+                auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
+                if (o && (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) && o->isVisible()) {
+                    o->setPosition(pp);
+                }
+            }
         }
-        if (g_ac && this->m_player1 && this->m_objects) grabCoins(dt);
     }
 };
 
 class $modify(ModPause, PauseLayer) {
-    struct Fields { bool open = false; CCNode* panel = nullptr; CCTextInputNode* inp = nullptr; };
+    struct Fields { bool open = false; CCNode* panel = nullptr; };
 
     void goEditor() {
         if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) {
-            if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
+            if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) {
+                CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
+            }
         }
-    }
-    void onEdit(CCObject* s) {
-        if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) { goEditor(); return; }
-        PauseLayer::onEdit(s);
     }
     void addEdBtn() {
         auto* pl = GameManager::get()->getPlayLayer();
@@ -148,25 +121,22 @@ class $modify(ModPause, PauseLayer) {
         if (!btn) return;
         btn->setID("always-level-editor-btn");
         if (auto* am = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
-            float mx = 0.f, ty = 0.f; bool hc = false;
-            if (am->getChildren()) {
-                for (unsigned int i = 0; i < am->getChildrenCount(); ++i) {
-                    if (auto* ch = dynamic_cast<CCNode*>(am->getChildren()->objectAtIndex(i))) {
-                        auto p = ch->getPosition();
-                        if (!hc || p.x < mx) { mx = p.x; ty = p.y; hc = true; }
-                    }
-                }
-            }
-            btn->setPosition(hc ? CCPoint{ mx - 64.f, ty } : CCPoint{ -160.f, 0.f });
-            am->addChild(btn); am->updateLayout(); return;
+            am->addChild(btn);
+            am->updateLayout();
+            return;
         }
         auto ws = CCDirector::get()->getWinSize();
-        auto* fm = CCMenu::create(); fm->setID("always-level-editor-menu");
+        auto* fm = CCMenu::create();
+        fm->setID("always-level-editor-menu");
         fm->setPosition({ ws.width * 0.22f, ws.height * 0.50f });
-        btn->setPosition({}); fm->addChild(btn); this->addChild(fm, 34);
+        btn->setPosition({});
+        fm->addChild(btn);
+        this->addChild(fm, 34);
     }
     void runAfterResume(const std::function<void(PlayLayer*)>& fn) {
-        auto* pl = GameManager::get()->getPlayLayer(); this->onResume(nullptr); if (fn) fn(pl);
+        auto* pl = GameManager::get()->getPlayLayer();
+        this->onResume(nullptr);
+        if (fn) fn(pl);
     }
     void addBtn(const std::string& id, const std::string& tx, ccColor3B bg, ccColor3B fg,
                 CCPoint dp, CCPoint* sp, bool* hp, float r, const std::function<void(CCMenuItemSpriteExtra*)>& cb) {
@@ -184,7 +154,6 @@ class $modify(ModPause, PauseLayer) {
         if (!m_fields->panel) return;
         m_fields->panel->removeAllChildren();
         m_fields->panel->setVisible(m_fields->open);
-        m_fields->inp = nullptr;
         if (!m_fields->open) return;
         auto ws = CCDirector::get()->getWinSize(); float r = 24.f;
         addBtn("nc-btn", g_nc ? "Noclip\nON" : "Noclip\nOFF", g_nc ? ccColor3B{35,130,55} : ccColor3B{130,40,40},
@@ -195,26 +164,6 @@ class $modify(ModPause, PauseLayer) {
         addBtn("coin-btn", g_ac ? "Coins\nON" : "Coins\nOFF", g_ac ? ccColor3B{135,115,25} : ccColor3B{95,50,50},
                g_ac ? ccColor3B{255,235,120} : ccColor3B{255,155,155}, {ws.width*0.86f, ws.height*0.66f}, &g_pCoin, &g_hCoin, r,
                [this](CCMenuItemSpriteExtra*) { g_ac = !g_ac; rebuild(); });
-        if (auto* bg = CCSprite::create("square02_small.png")) {
-            bg->setScaleX(1.35f); bg->setScaleY(0.75f); bg->setOpacity(180);
-            auto bp = clampP({ws.width*0.62f, ws.height*0.44f}, bg, 22.f);
-            bg->setPosition(bp); m_fields->panel->addChild(bg, 34);
-            if (auto* in = CCTextInputNode::create(68.f, 24.f, "Speed", "bigFont.fnt")) {
-                in->setString(g_stxt.c_str()); in->setPosition(bp); m_fields->panel->addChild(in, 35); m_fields->inp = in;
-            }
-        }
-        addBtn("set-spd-btn", "Set\nSpd", {45,125,110}, {140,255,235}, {ws.width*0.75f, ws.height*0.44f}, &g_pSet, &g_hSet, r,
-               [this](CCMenuItemSpriteExtra*) {
-                   if (m_fields->inp) {
-                       std::string raw = m_fields->inp->getString();
-                       if (!raw.empty()) g_stxt = raw;
-                   }
-                   float v = std::strtof(g_stxt.c_str(), nullptr);
-                   if (v > 0.05f && v <= 10.f) { g_spd = v; g_so = true; }
-                   runAfterResume([](PlayLayer* pl) { syncSpd(pl); });
-               });
-        addBtn("rst-spd-btn", "Reset\nSpd", {120,75,40}, {255,200,140}, {ws.width*0.87f, ws.height*0.44f}, &g_pRst, &g_hRst, r,
-               [this](CCMenuItemSpriteExtra*) { g_spd = 1.f; g_so = false; g_stxt = "1.0"; runAfterResume([](PlayLayer* pl) { syncSpd(pl); }); });
     }
     void customSetup() {
         PauseLayer::customSetup(); addEdBtn();
