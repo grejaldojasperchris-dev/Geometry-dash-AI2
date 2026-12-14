@@ -152,6 +152,13 @@ void collectLabelsAndEnable(CCNode* node, bool& matchedSave) {
         }
     }
 }
+
+bool isCoinObj(GameObject* o) {
+    if (!o) return false;
+    if (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) return true;
+    int id = o->getObjectID();
+    return id == 142 || id == 1329;
+}
 }
 
 $on_mod(Loaded) {
@@ -183,8 +190,7 @@ class $modify(ModPlay, PlayLayer) {
             auto pp2 = this->m_player2 ? this->m_player2->getPosition() : pp1;
             for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
                 auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
-                if (!o) continue;
-                if ((o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) && o->isVisible()) {
+                if (isCoinObj(o) && o->isVisible()) {
                     o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
                 }
             }
@@ -206,12 +212,12 @@ class $modify(ModPause, PauseLayer) {
         auto* pl = GameManager::get()->getPlayLayer();
         if (!pl || !pl->m_level) return;
         CCNode* vis = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
-        if (!vis) vis = circle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 26.f);
+        if (!vis) vis = circle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 24.f);
         if (!vis) return;
         auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) { goEditor(); });
         if (!btn) return;
         btn->setID("always-level-editor-btn");
-        btn->setScale(0.9f);
+        btn->setScale(0.65f);
 
         if (auto* am = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
             float minX = 0.f, sumY = 0.f;
@@ -227,8 +233,8 @@ class $modify(ModPause, PauseLayer) {
                 }
             }
             float avgY = cnt > 0 ? (sumY / cnt) : 0.f;
-            float targetX = cnt > 0 ? (minX - 66.f) : -150.f;
-            btn->setPosition({ targetX, avgY });
+            float targetX = cnt > 0 ? (minX - 58.f) : -140.f;
+            btn->setPosition({ targetX, avgY + 34.f });
             am->addChild(btn);
             return;
         }
@@ -236,7 +242,7 @@ class $modify(ModPause, PauseLayer) {
         auto ws = CCDirector::get()->getWinSize();
         auto* fm = CCMenu::create();
         fm->setID("always-level-editor-menu");
-        fm->setPosition({ ws.width * 0.24f, ws.height * 0.50f });
+        fm->setPosition({ ws.width * 0.14f, ws.height * 0.78f });
         btn->setPosition({});
         fm->addChild(btn);
         this->addChild(fm, 34);
