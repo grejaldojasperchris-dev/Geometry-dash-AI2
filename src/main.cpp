@@ -156,7 +156,7 @@ void collectLabelsAndEnable(CCNode* node, bool& matchedSave) {
 bool isCoinObj(GameObject* o) {
     if (!o) return false;
     if (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) return true;
-    int id = o->getObjectID();
+    int id = o->m_objectID;
     return id == 142 || id == 1329;
 }
 }
