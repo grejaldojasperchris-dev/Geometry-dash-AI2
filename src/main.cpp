@@ -136,6 +136,27 @@ bool isCoinObj(GameObject* o) {
     int id = o->m_objectID;
     return id == 142 || id == 1329;
 }
+
+GJGameLevel* createEditableClone(GJGameLevel* src) {
+    if (!src) return nullptr;
+    auto* copy = GJGameLevel::create();
+    if (!copy) return nullptr;
+
+    copy->m_levelName = src->m_levelName + " (Edit)";
+    copy->m_creatorName = src->m_creatorName;
+    copy->m_levelDesc = src->m_levelDesc;
+    copy->m_levelString = src->m_levelString;
+    copy->m_audioTrack = src->m_audioTrack;
+    copy->m_songID = src->m_songID;
+    copy->m_levelLength = src->m_levelLength;
+    copy->m_difficulty = src->m_difficulty;
+    copy->m_stars = src->m_stars;
+    copy->m_coins = src->m_coins;
+    copy->m_levelType = GJLevelType::Editor;
+    copy->m_isEditable = true;
+    copy->m_isVerified = g_nv ? true : false;
+    return copy;
+}
 }
 
 $on_mod(Loaded) {
@@ -161,52 +182,54 @@ class $modify(ModEditorPause, EditorPauseLayer) {
         EditorPauseLayer::onSave(sender);
     }
     void onSaveAndPlay(CCObject* sender) {
-        makeLevelWritable(this->m_editorLayer);
+        unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSaveAndPlay(sender);
     }
     void onSaveAndExit(CCObject* sender) {
-        makeLevelWritable(this->m_editorLayer);
+        unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSaveAndExit(sender);
     }
 };
 
 class $modify(ModPlay, PlayLayer) {
     struct Fields {
-        std::unordered_set<GameObject*> pickedCoins;
+        std::unordered_set<GameObject*> teleportedCoins;
     };
 
-    void collectAllCoinsNow() {
-        if (!g_ac || !this->m_objects) return;
-        auto pp1 = this->m_player1 ? this->m_player1->getPosition() : CCPoint{};
+    void teleportCoinsToPlayer() {
+        if (!g_ac || !this->m_player1 || !this->m_objects) return;
+        auto pp1 = this->m_player1->getPosition();
         auto pp2 = this->m_player2 ? this->m_player2->getPosition() : pp1;
 
         for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
             auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
             if (!isCoinObj(o)) continue;
-            if (m_fields->pickedCoins.count(o)) continue;
             if (!o->isVisible()) continue;
+            if (m_fields->teleportedCoins.count(o)) continue;
 
-            m_fields->pickedCoins.insert(o);
-
-            if (auto* eff = typeinfo_cast<EffectGameObject*>(o)) {
-                this->pickupItem(eff);
-            } else if (this->m_player1) {
-                o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
-            }
+            o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
+            m_fields->teleportedCoins.insert(o);
         }
     }
 
+    void resetLevel() {
+        m_fields->teleportedCoins.clear();
+        PlayLayer::resetLevel();
+    }
+
     void levelComplete() {
-        collectAllCoinsNow();
+        teleportCoinsToPlayer();
         PlayLayer::levelComplete();
     }
+
     void destroyPlayer(PlayerObject* p, GameObject* o) {
         if (!g_nc) PlayLayer::destroyPlayer(p, o);
     }
+
     void update(float dt) {
         PlayLayer::update(dt);
         if (g_ac) {
-            collectAllCoinsNow();
+            teleportCoinsToPlayer();
         }
     }
 };
@@ -215,57 +238,51 @@ class $modify(ModPause, PauseLayer) {
     struct Fields { bool open = false; CCNode* panel = nullptr; };
 
     void goEditor() {
-        if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) {
-            pl->m_level->m_isEditable = true;
-            if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) {
-                CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
+        auto* pl = GameManager::get()->getPlayLayer();
+        if (!pl || !pl->m_level) return;
+
+        GJGameLevel* target = pl->m_level;
+        if (target->m_levelType != GJLevelType::Editor || !target->m_isEditable) {
+            if (auto* cloned = createEditableClone(target)) {
+                target = cloned;
             }
         }
+        target->m_isEditable = true;
+        if (g_nv) target->m_isVerified = true;
+
+        if (auto* sc = LevelEditorLayer::scene(target, false)) {
+            CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
+        }
     }
+
     void addEdBtn() {
         auto* pl = GameManager::get()->getPlayLayer();
         if (!pl || !pl->m_level) return;
+
         CCNode* vis = CCSprite::createWithSpriteFrameName("GJ_editBtn_001.png");
         if (!vis) vis = circle("Edit", { 50, 155, 65 }, { 200, 255, 210 }, 24.f);
         if (!vis) return;
+
         auto* btn = CCMenuItemExt::createSpriteExtra(vis, [this](CCMenuItemSpriteExtra*) { goEditor(); });
         if (!btn) return;
         btn->setID("always-level-editor-btn");
-        btn->setScale(0.65f);
-
-        if (auto* am = typeinfo_cast<CCMenu*>(this->getChildByID("actions-menu"))) {
-            float minX = 0.f, sumY = 0.f;
-            int cnt = 0;
-            if (am->getChildren()) {
-                for (unsigned int i = 0; i < am->getChildrenCount(); ++i) {
-                    if (auto* ch = dynamic_cast<CCNode*>(am->getChildren()->objectAtIndex(i))) {
-                        auto p = ch->getPosition();
-                        if (cnt == 0 || p.x < minX) minX = p.x;
-                        sumY += p.y;
-                        ++cnt;
-                    }
-                }
-            }
-            float avgY = cnt > 0 ? (sumY / cnt) : 0.f;
-            float targetX = cnt > 0 ? (minX - 58.f) : -140.f;
-            btn->setPosition({ targetX, avgY + 34.f });
-            am->addChild(btn);
-            return;
-        }
+        btn->setScale(0.72f);
 
         auto ws = CCDirector::get()->getWinSize();
         auto* fm = CCMenu::create();
         fm->setID("always-level-editor-menu");
-        fm->setPosition({ ws.width * 0.14f, ws.height * 0.78f });
+        fm->setPosition(clampP({ ws.width * 0.14f, ws.height * 0.78f }, vis, 24.f));
         btn->setPosition({});
         fm->addChild(btn);
         this->addChild(fm, 34);
     }
+
     void runAfterResume(const std::function<void(PlayLayer*)>& fn) {
         auto* pl = GameManager::get()->getPlayLayer();
         this->onResume(nullptr);
         if (fn) fn(pl);
     }
+
     void addBtn(const std::string& id, const std::string& tx, ccColor3B bg, ccColor3B fg,
                 CCPoint dp, CCPoint* sp, bool* hp, float r, const std::function<void(CCMenuItemSpriteExtra*)>& cb) {
         if (!m_fields->panel) return;
@@ -278,6 +295,7 @@ class $modify(ModPause, PauseLayer) {
         m_fields->panel->addChild(m, 35);
         if (auto* d = DragOne::create(m, vis, sp, hp, r)) m_fields->panel->addChild(d, 36);
     }
+
     void rebuild() {
         if (!m_fields->panel) return;
         m_fields->panel->removeAllChildren();
@@ -293,6 +311,7 @@ class $modify(ModPause, PauseLayer) {
                g_ac ? ccColor3B{255,235,120} : ccColor3B{255,155,155}, {ws.width*0.86f, ws.height*0.66f}, &g_pCoin, &g_hCoin, r,
                [this](CCMenuItemSpriteExtra*) { g_ac = !g_ac; saveToggles(); rebuild(); });
     }
+
     void customSetup() {
         PauseLayer::customSetup(); addEdBtn();
         auto ws = CCDirector::get()->getWinSize();
