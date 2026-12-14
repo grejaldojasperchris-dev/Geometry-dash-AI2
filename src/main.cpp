@@ -130,14 +130,14 @@ void collectLabelsAndEnable(CCNode* node, bool& matchedSave) {
             item->setEnabled(true);
             if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(item)) {
                 rgba->setOpacity(255);
-                rgba->setColor({ 255, 255, 255 });
+                rgba->setColor(ccColor3B{ 255, 255, 255 });
             }
         }
     }
     if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(node)) {
         if (matchedSave) {
             rgba->setOpacity(255);
-            rgba->setColor({ 255, 255, 255 });
+            rgba->setColor(ccColor3B{ 255, 255, 255 });
         }
     }
     if (node->getChildren()) {
