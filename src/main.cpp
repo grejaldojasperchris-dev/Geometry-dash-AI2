@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -110,13 +111,6 @@ void forceEnableAllMenuItems(CCNode* node) {
         item->setEnabled(true);
         if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(item)) {
             rgba->setOpacity(255);
-            rgba->setColor(ccColor3B{ 255, 255, 255 });
-        }
-    }
-    if (auto* rgba = dynamic_cast<CCRGBAProtocol*>(node)) {
-        if (!dynamic_cast<CCMenu*>(node) && !dynamic_cast<CCLayer*>(node)) {
-            rgba->setOpacity(255);
-            rgba->setColor(ccColor3B{ 255, 255, 255 });
         }
     }
     if (node->getChildren()) {
@@ -133,9 +127,6 @@ void makeLevelWritable(LevelEditorLayer* editor) {
     if (auto* lvl = editor->m_level) {
         lvl->m_isEditable = true;
         if (g_nv) lvl->m_isVerified = true;
-        if (lvl->m_levelString.empty()) {
-            lvl->m_levelString = editor->getLevelString();
-        }
     }
 }
 
@@ -144,18 +135,6 @@ bool isCoinObj(GameObject* o) {
     if (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) return true;
     int id = o->m_objectID;
     return id == 142 || id == 1329;
-}
-
-void pullCoinsToPlayer(PlayLayer* pl) {
-    if (!g_ac || !pl || !pl->m_player1 || !pl->m_objects) return;
-    auto pp1 = pl->m_player1->getPosition();
-    auto pp2 = pl->m_player2 ? pl->m_player2->getPosition() : pp1;
-    for (unsigned int i = 0; i < pl->m_objects->count(); ++i) {
-        auto* o = dynamic_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
-        if (!isCoinObj(o)) continue;
-        if (!o->isVisible()) continue;
-        o->setPosition((i % 2 == 1 && pl->m_player2) ? pp2 : pp1);
-    }
 }
 }
 
@@ -177,42 +156,58 @@ class $modify(ModEditorPause, EditorPauseLayer) {
         EditorPauseLayer::customSetup();
         unlockAll(this->m_editorLayer);
     }
-    void update(float dt) {
-        EditorPauseLayer::update(dt);
-        unlockAll(this->m_editorLayer);
-    }
     void onSave(CCObject* sender) {
         unlockAll(this->m_editorLayer);
         EditorPauseLayer::onSave(sender);
     }
     void onSaveAndPlay(CCObject* sender) {
-        unlockAll(this->m_editorLayer);
-        if (this->m_editorLayer && this->m_editorLayer->m_level) {
-            this->m_editorLayer->m_level->m_levelString = this->m_editorLayer->getLevelString();
-        }
+        makeLevelWritable(this->m_editorLayer);
         EditorPauseLayer::onSaveAndPlay(sender);
     }
     void onSaveAndExit(CCObject* sender) {
-        unlockAll(this->m_editorLayer);
-        if (this->m_editorLayer && this->m_editorLayer->m_level) {
-            this->m_editorLayer->m_level->m_levelString = this->m_editorLayer->getLevelString();
-        }
+        makeLevelWritable(this->m_editorLayer);
         EditorPauseLayer::onSaveAndExit(sender);
     }
 };
 
 class $modify(ModPlay, PlayLayer) {
+    struct Fields {
+        std::unordered_set<GameObject*> pickedCoins;
+    };
+
+    void collectAllCoinsNow() {
+        if (!g_ac || !this->m_objects) return;
+        auto pp1 = this->m_player1 ? this->m_player1->getPosition() : CCPoint{};
+        auto pp2 = this->m_player2 ? this->m_player2->getPosition() : pp1;
+
+        for (unsigned int i = 0; i < this->m_objects->count(); ++i) {
+            auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
+            if (!isCoinObj(o)) continue;
+            if (m_fields->pickedCoins.count(o)) continue;
+            if (!o->isVisible()) continue;
+
+            m_fields->pickedCoins.insert(o);
+
+            if (auto* eff = typeinfo_cast<EffectGameObject*>(o)) {
+                this->pickupItem(eff);
+            } else if (this->m_player1) {
+                o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
+            }
+        }
+    }
+
     void levelComplete() {
-        pullCoinsToPlayer(this);
+        collectAllCoinsNow();
         PlayLayer::levelComplete();
     }
     void destroyPlayer(PlayerObject* p, GameObject* o) {
         if (!g_nc) PlayLayer::destroyPlayer(p, o);
     }
     void update(float dt) {
-        pullCoinsToPlayer(this);
         PlayLayer::update(dt);
-        pullCoinsToPlayer(this);
+        if (g_ac) {
+            collectAllCoinsNow();
+        }
     }
 };
 
