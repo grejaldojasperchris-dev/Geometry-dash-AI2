@@ -11,7 +11,6 @@
 #include <cmath>
 #include <functional>
 #include <string>
-#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -36,6 +35,17 @@ void loadToggles() {
     g_ac = mod->getSavedValue<bool>("auto_coins", false);
     g_nv = mod->getSavedValue<bool>("no_verify", false);
     g_ic = mod->getSavedValue<bool>("unlock_icons", false);
+}
+
+void ensureLevelInLocalManager(GJGameLevel* lvl) {
+    if (!lvl) return;
+    lvl->m_isEditable = true;
+    if (g_nv) lvl->m_isVerified = true;
+    if (auto* llm = LocalLevelManager::get(); llm && llm->m_localLevels) {
+        if (!llm->m_localLevels->containsObject(lvl)) {
+            llm->m_localLevels->insertObject(lvl, 0);
+        }
+    }
 }
 
 CCPoint clampP(CCPoint p, CCNode* n, float rad = 26.f) {
@@ -124,10 +134,7 @@ void forceEnableAllMenuItems(CCNode* node) {
 
 void makeLevelWritable(LevelEditorLayer* editor) {
     if (!editor) return;
-    if (auto* lvl = editor->m_level) {
-        lvl->m_isEditable = true;
-        if (g_nv) lvl->m_isVerified = true;
-    }
+    ensureLevelInLocalManager(editor->m_level);
 }
 
 bool isCoinObj(GameObject* o) {
@@ -160,6 +167,8 @@ GJGameLevel* createEditableClone(GJGameLevel* src) {
     copy->m_levelType = GJLevelType::Editor;
     copy->m_isEditable = true;
     copy->m_isVerified = g_nv ? true : false;
+
+    ensureLevelInLocalManager(copy);
     return copy;
 }
 }
@@ -197,10 +206,6 @@ class $modify(ModEditorPause, EditorPauseLayer) {
 };
 
 class $modify(ModPlay, PlayLayer) {
-    struct Fields {
-        std::unordered_set<GameObject*> teleportedCoins;
-    };
-
     void teleportCoinsToPlayer() {
         if (!g_ac || !this->m_player1 || !this->m_objects) return;
         auto pp1 = this->m_player1->getPosition();
@@ -210,16 +215,9 @@ class $modify(ModPlay, PlayLayer) {
             auto* o = dynamic_cast<GameObject*>(this->m_objects->objectAtIndex(i));
             if (!isCoinObj(o)) continue;
             if (!o->isVisible()) continue;
-            if (m_fields->teleportedCoins.count(o)) continue;
 
             o->setPosition((i % 2 == 1 && this->m_player2) ? pp2 : pp1);
-            m_fields->teleportedCoins.insert(o);
         }
-    }
-
-    void resetLevel() {
-        m_fields->teleportedCoins.clear();
-        PlayLayer::resetLevel();
     }
 
     void levelComplete() {
@@ -252,8 +250,7 @@ class $modify(ModPause, PauseLayer) {
                 target = cloned;
             }
         }
-        target->m_isEditable = true;
-        if (g_nv) target->m_isVerified = true;
+        ensureLevelInLocalManager(target);
 
         if (auto* sc = LevelEditorLayer::scene(target, false)) {
             CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
