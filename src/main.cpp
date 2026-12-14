@@ -7,10 +7,10 @@
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <functional>
 #include <string>
-#include <unordered_set>
 
 using namespace geode::prelude;
 
@@ -18,7 +18,6 @@ namespace {
 bool g_nc = false, g_ac = false, g_nv = false, g_ic = false;
 CCPoint g_pNc{}, g_pWin{}, g_pCoin{}, g_pEd{}, g_pGar{};
 bool g_hNc = false, g_hWin = false, g_hCoin = false, g_hEd = false, g_hGar = false;
-std::unordered_set<GameObject*> g_snappedCoins;
 
 void saveToggles() {
     auto* mod = Mod::get();
@@ -129,6 +128,17 @@ void forceEnableAllMenuItems(CCNode* node) {
     }
 }
 
+void makeLevelWritable(LevelEditorLayer* editor) {
+    if (!editor) return;
+    if (auto* lvl = editor->m_level) {
+        lvl->m_isEditable = true;
+        if (g_nv) lvl->m_isVerified = true;
+        if (lvl->m_levelString.empty()) {
+            lvl->m_levelString = editor->getLevelString();
+        }
+    }
+}
+
 bool isCoinObj(GameObject* o) {
     if (!o) return false;
     if (o->m_objectType == GameObjectType::UserCoin || o->m_objectType == GameObjectType::SecretCoin) return true;
@@ -144,9 +154,7 @@ void pullCoinsToPlayer(PlayLayer* pl) {
         auto* o = dynamic_cast<GameObject*>(pl->m_objects->objectAtIndex(i));
         if (!isCoinObj(o)) continue;
         if (!o->isVisible()) continue;
-        if (g_snappedCoins.count(o)) continue;
         o->setPosition((i % 2 == 1 && pl->m_player2) ? pp2 : pp1);
-        g_snappedCoins.insert(o);
     }
 }
 }
@@ -157,9 +165,7 @@ $on_mod(Loaded) {
 
 class $modify(ModEditorPause, EditorPauseLayer) {
     void unlockAll(LevelEditorLayer* editor = nullptr) {
-        if (editor && editor->m_level) {
-            editor->m_level->m_isEditable = true;
-        }
+        makeLevelWritable(editor ? editor : this->m_editorLayer);
         forceEnableAllMenuItems(this);
     }
     bool init(LevelEditorLayer* editor) {
@@ -175,13 +181,27 @@ class $modify(ModEditorPause, EditorPauseLayer) {
         EditorPauseLayer::update(dt);
         unlockAll(this->m_editorLayer);
     }
+    void onSave(CCObject* sender) {
+        unlockAll(this->m_editorLayer);
+        EditorPauseLayer::onSave(sender);
+    }
+    void onSaveAndPlay(CCObject* sender) {
+        unlockAll(this->m_editorLayer);
+        if (this->m_editorLayer && this->m_editorLayer->m_level) {
+            this->m_editorLayer->m_level->m_levelString = this->m_editorLayer->getLevelString();
+        }
+        EditorPauseLayer::onSaveAndPlay(sender);
+    }
+    void onSaveAndExit(CCObject* sender) {
+        unlockAll(this->m_editorLayer);
+        if (this->m_editorLayer && this->m_editorLayer->m_level) {
+            this->m_editorLayer->m_level->m_levelString = this->m_editorLayer->getLevelString();
+        }
+        EditorPauseLayer::onSaveAndExit(sender);
+    }
 };
 
 class $modify(ModPlay, PlayLayer) {
-    void resetLevel() {
-        g_snappedCoins.clear();
-        PlayLayer::resetLevel();
-    }
     void levelComplete() {
         pullCoinsToPlayer(this);
         PlayLayer::levelComplete();
@@ -192,6 +212,7 @@ class $modify(ModPlay, PlayLayer) {
     void update(float dt) {
         pullCoinsToPlayer(this);
         PlayLayer::update(dt);
+        pullCoinsToPlayer(this);
     }
 };
 
@@ -200,6 +221,7 @@ class $modify(ModPause, PauseLayer) {
 
     void goEditor() {
         if (auto* pl = GameManager::get()->getPlayLayer(); pl && pl->m_level) {
+            pl->m_level->m_isEditable = true;
             if (auto* sc = LevelEditorLayer::scene(pl->m_level, false)) {
                 CCDirector::get()->replaceScene(CCTransitionFade::create(0.5f, sc));
             }
