@@ -153,6 +153,46 @@ void deleteVaultFromDisk() {
     log::info("Deleted saved moves vault");
 }
 
+std::string buildVaultSummaryText() {
+    if (g_state.savedMoves.empty()) {
+        loadVaultFromDisk();
+    }
+
+    std::string info;
+    if (g_state.savedMoves.empty()) {
+        info += "<cy>Saved Moves:</c> None\n";
+    } else {
+        const auto& first = g_state.savedMoves.front();
+        const auto& last = g_state.savedMoves.back();
+        const float duration = std::max(0.0f, last.time - first.time);
+        info += fmt::format(
+            "<cg>Frames:</c> {}\n"
+            "<cg>Duration:</c> {:.2f}s\n"
+            "<cg>Start:</c> ({:.1f}, {:.1f})\n"
+            "<cg>End:</c> ({:.1f}, {:.1f})\n",
+            g_state.savedMoves.size(),
+            duration,
+            first.x, first.y,
+            last.x, last.y
+        );
+    }
+
+    info += "\n<co>Vault Paths:</c>\n";
+    auto paths = getCandidateSavePaths();
+    for (size_t i = 0; i < paths.size(); ++i) {
+        std::error_code ec;
+        bool exists = fs::exists(paths[i], ec);
+        auto size = exists ? fs::file_size(paths[i], ec) : 0;
+        info += fmt::format(
+            "{}. {} ({} B)\n",
+            i + 1,
+            exists ? "OK" : "Missing",
+            size
+        );
+    }
+    return info;
+}
+
 void setRecordingEnabled(bool enabled) {
     if (enabled) {
         g_state.playing = false;
@@ -304,40 +344,54 @@ class $modify(MyPauseLayer, PauseLayer) {
         menu->setID("moves-vault-menu"_spr);
         this->addChild(menu, 20);
 
+        const float rightMargin = winSize.width - 52.f;
+        const float row1Y = winSize.height - 96.f;
+        const float row2Y = winSize.height - 134.f;
+
         // Button 1: Record ON/OFF (auto-saves to vault when turned OFF)
-        auto recSprOff = ButtonSprite::create("REC: OFF", "bigFont.fnt", "GJ_button_04.png", 0.7f);
-        auto recSprOn  = ButtonSprite::create("REC: ON",  "bigFont.fnt", "GJ_button_02.png", 0.7f);
+        auto recSprOff = ButtonSprite::create("REC OFF", "bigFont.fnt", "GJ_button_04.png", 0.45f);
+        auto recSprOn  = ButtonSprite::create("REC ON",  "bigFont.fnt", "GJ_button_02.png", 0.45f);
         auto recToggle = CCMenuItemToggler::create(
             recSprOff,
             recSprOn,
             this,
             menu_selector(MyPauseLayer::onToggleRecord)
         );
-        recToggle->setPosition({winSize.width - 85.f, winSize.height - 45.f});
+        recToggle->setPosition({rightMargin - 66.f, row1Y});
         recToggle->toggle(g_state.recording);
         menu->addChild(recToggle);
 
         // Button 2: Replay ON/OFF (works on non-auto levels)
-        auto playSprOff = ButtonSprite::create("PLAY: OFF", "bigFont.fnt", "GJ_button_04.png", 0.7f);
-        auto playSprOn  = ButtonSprite::create("PLAY: ON",  "bigFont.fnt", "GJ_button_01.png", 0.7f);
+        auto playSprOff = ButtonSprite::create("PLAY OFF", "bigFont.fnt", "GJ_button_04.png", 0.45f);
+        auto playSprOn  = ButtonSprite::create("PLAY ON",  "bigFont.fnt", "GJ_button_01.png", 0.45f);
         auto playToggle = CCMenuItemToggler::create(
             playSprOff,
             playSprOn,
             this,
             menu_selector(MyPauseLayer::onToggleReplay)
         );
-        playToggle->setPosition({winSize.width - 85.f, winSize.height - 90.f});
+        playToggle->setPosition({rightMargin + 12.f, row1Y});
         playToggle->toggle(g_state.playing);
         menu->addChild(playToggle);
 
-        // Button 3: Delete saved moves from vault & backups
-        auto delSpr = ButtonSprite::create("DEL", "bigFont.fnt", "GJ_button_06.png", 0.65f);
+        // View saved moves vault popup
+        auto viewSpr = ButtonSprite::create("VIEW", "bigFont.fnt", "GJ_button_03.png", 0.45f);
+        auto viewBtn = CCMenuItemSpriteExtra::create(
+            viewSpr,
+            this,
+            menu_selector(MyPauseLayer::onViewMoves)
+        );
+        viewBtn->setPosition({rightMargin - 66.f, row2Y});
+        menu->addChild(viewBtn);
+
+        // Delete saved moves from vault & backups
+        auto delSpr = ButtonSprite::create("DEL", "bigFont.fnt", "GJ_button_06.png", 0.45f);
         auto delBtn = CCMenuItemSpriteExtra::create(
             delSpr,
             this,
             menu_selector(MyPauseLayer::onDeleteMoves)
         );
-        delBtn->setPosition({winSize.width - 175.f, winSize.height - 90.f});
+        delBtn->setPosition({rightMargin + 12.f, row2Y});
         menu->addChild(delBtn);
     }
 
@@ -351,6 +405,11 @@ class $modify(MyPauseLayer, PauseLayer) {
         auto* toggler = static_cast<CCMenuItemToggler*>(sender);
         bool nextState = !toggler->isToggled();
         setReplayEnabled(nextState);
+    }
+
+    void onViewMoves(CCObject*) {
+        auto summary = buildVaultSummaryText();
+        FLAlertLayer::create("Saved Moves Vault", summary, "OK")->show();
     }
 
     void onDeleteMoves(CCObject*) {
