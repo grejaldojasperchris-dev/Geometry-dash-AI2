@@ -2,12 +2,12 @@
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
-#include <fstream>
-#include <filesystem>
-#include <vector>
-#include <string>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 using namespace geode::prelude;
 namespace fs = std::filesystem;
@@ -26,6 +26,10 @@ struct MovesState {
     bool armedForFirstMove = false;
     bool playing = false;
     bool hasSavedMoves = false;
+
+    bool holdingP1 = false;
+    bool holdingP2 = false;
+    bool replayHoldingP1 = false;
 
     float levelTime = 0.0f;
     float recordStartTime = 0.0f;
@@ -48,7 +52,7 @@ std::vector<fs::path> getCandidateSavePaths() {
     paths.push_back(modSaveDir / "moves_vault.bin");
 
 #ifdef GEODE_IS_ANDROID
-    // Best-effort external/shared paths to survive app data clears (not factory reset)
+    // Best-effort external/shared backups to survive app data clears (not factory reset)
     paths.push_back(fs::path("/storage/emulated/0/Android/media/com.robtopx.geometryjump/geode_moves_vault.bin"));
     paths.push_back(fs::path("/storage/emulated/0/Download/GeodeMovesVault/moves_vault.bin"));
 #endif
@@ -126,7 +130,6 @@ void loadVaultFromDisk() {
         if (readMovesFromFile(p, loaded) && !loaded.empty()) {
             g_state.savedMoves = std::move(loaded);
             g_state.hasSavedMoves = true;
-            // Sync back to primary save dir if restored from backup
             writeMovesToFile(paths.front(), g_state.savedMoves);
             log::info("Loaded {} moves from {}", g_state.savedMoves.size(), p.string());
             return;
@@ -142,6 +145,9 @@ void deleteVaultFromDisk() {
     g_state.recording = false;
     g_state.armedForFirstMove = false;
     g_state.hasSavedMoves = false;
+    g_state.holdingP1 = false;
+    g_state.holdingP2 = false;
+    g_state.replayHoldingP1 = false;
     g_state.replayIndex = 0;
 
     for (const auto& p : getCandidateSavePaths()) {
@@ -154,6 +160,7 @@ void deleteVaultFromDisk() {
 void setRecordingEnabled(bool enabled) {
     if (enabled) {
         g_state.playing = false;
+        g_state.replayHoldingP1 = false;
         g_state.recording = true;
         g_state.armedForFirstMove = true;
         g_state.currentRecording.clear();
@@ -194,6 +201,7 @@ void setReplayEnabled(bool enabled) {
         Notification::create("Replay ON", NotificationIcon::Success)->show();
     } else {
         g_state.playing = false;
+        g_state.replayHoldingP1 = false;
         g_state.replayIndex = 0;
         Notification::create("Replay OFF", NotificationIcon::Info)->show();
     }
@@ -211,10 +219,42 @@ class $modify(MyPlayLayer, PlayLayer) {
         g_state.levelTime = 0.0f;
         g_state.replayIndex = 0;
         g_state.hasLastPos = false;
+        g_state.holdingP1 = false;
+        g_state.holdingP2 = false;
+        g_state.replayHoldingP1 = false;
         if (g_state.recording) {
             g_state.armedForFirstMove = true;
             g_state.currentRecording.clear();
         }
+    }
+
+    void pushButton(int button, bool isPlayer1) {
+        PlayLayer::pushButton(button, isPlayer1);
+        if (isPlayer1) {
+            g_state.holdingP1 = true;
+        } else {
+            g_state.holdingP2 = true;
+        }
+        if (g_state.recording && g_state.armedForFirstMove) {
+            g_state.armedForFirstMove = false;
+            g_state.recordStartTime = g_state.levelTime;
+        }
+    }
+
+    void releaseButton(int button, bool isPlayer1) {
+        PlayLayer::releaseButton(button, isPlayer1);
+        if (isPlayer1) {
+            g_state.holdingP1 = false;
+        } else {
+            g_state.holdingP2 = false;
+        }
+    }
+
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (g_state.playing) {
+            return;
+        }
+        PlayLayer::destroyPlayer(player, object);
     }
 
     void update(float dt) {
@@ -227,9 +267,8 @@ class $modify(MyPlayLayer, PlayLayer) {
 
         const float px = player->getPositionX();
         const float py = player->getPositionY();
-        const bool isHolding = player->m_isHolding || player->m_isHolding2;
+        const bool isHolding = g_state.holdingP1 || g_state.holdingP2;
 
-        // 1. Recording: arms on toggle, starts capturing as soon as movement/input is detected
         if (g_state.recording) {
             if (!g_state.hasLastPos) {
                 g_state.lastX = px;
@@ -254,21 +293,27 @@ class $modify(MyPlayLayer, PlayLayer) {
             }
         }
 
-        // 2. Replay: drives position/state even if the level is not an auto level
         if (g_state.playing && !g_state.savedMoves.empty()) {
             if (g_state.replayIndex >= g_state.savedMoves.size()) {
                 g_state.replayIndex = 0;
             }
 
             const auto& frame = g_state.savedMoves[g_state.replayIndex];
+            const bool wantHold = (frame.holding != 0);
+
+            if (wantHold && !g_state.replayHoldingP1) {
+                player->pushButton(static_cast<int>(PlayerButton::Jump));
+                g_state.replayHoldingP1 = true;
+            } else if (!wantHold && g_state.replayHoldingP1) {
+                player->releaseButton(static_cast<int>(PlayerButton::Jump));
+                g_state.replayHoldingP1 = false;
+            }
+
             player->setPosition(ccp(frame.x, frame.y));
-            player->m_isHolding = (frame.holding != 0);
-
-            // Prevent instant death from desynced hitbox while replaying saved path
-            this->m_isDead = false;
-            player->m_isDead = false;
-
             ++g_state.replayIndex;
+        } else if (g_state.replayHoldingP1) {
+            player->releaseButton(static_cast<int>(PlayerButton::Jump));
+            g_state.replayHoldingP1 = false;
         }
     }
 };
@@ -322,7 +367,6 @@ class $modify(MyPauseLayer, PauseLayer) {
 
     void onToggleRecord(CCObject* sender) {
         auto* toggler = static_cast<CCMenuItemToggler*>(sender);
-        // CCMenuItemToggler reports the state *before* the toggle completes
         bool nextState = !toggler->isToggled();
         setRecordingEnabled(nextState);
     }
