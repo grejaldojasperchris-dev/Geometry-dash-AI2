@@ -27,8 +27,6 @@ struct MovesState {
     bool playing = false;
     bool hasSavedMoves = false;
 
-    bool holdingP1 = false;
-    bool holdingP2 = false;
     bool replayHoldingP1 = false;
 
     float levelTime = 0.0f;
@@ -145,8 +143,6 @@ void deleteVaultFromDisk() {
     g_state.recording = false;
     g_state.armedForFirstMove = false;
     g_state.hasSavedMoves = false;
-    g_state.holdingP1 = false;
-    g_state.holdingP2 = false;
     g_state.replayHoldingP1 = false;
     g_state.replayIndex = 0;
 
@@ -219,34 +215,10 @@ class $modify(MyPlayLayer, PlayLayer) {
         g_state.levelTime = 0.0f;
         g_state.replayIndex = 0;
         g_state.hasLastPos = false;
-        g_state.holdingP1 = false;
-        g_state.holdingP2 = false;
         g_state.replayHoldingP1 = false;
         if (g_state.recording) {
             g_state.armedForFirstMove = true;
             g_state.currentRecording.clear();
-        }
-    }
-
-    void pushButton(int button, bool isPlayer1) {
-        PlayLayer::pushButton(button, isPlayer1);
-        if (isPlayer1) {
-            g_state.holdingP1 = true;
-        } else {
-            g_state.holdingP2 = true;
-        }
-        if (g_state.recording && g_state.armedForFirstMove) {
-            g_state.armedForFirstMove = false;
-            g_state.recordStartTime = g_state.levelTime;
-        }
-    }
-
-    void releaseButton(int button, bool isPlayer1) {
-        PlayLayer::releaseButton(button, isPlayer1);
-        if (isPlayer1) {
-            g_state.holdingP1 = false;
-        } else {
-            g_state.holdingP2 = false;
         }
     }
 
@@ -267,7 +239,6 @@ class $modify(MyPlayLayer, PlayLayer) {
 
         const float px = player->getPositionX();
         const float py = player->getPositionY();
-        const bool isHolding = g_state.holdingP1 || g_state.holdingP2;
 
         if (g_state.recording) {
             if (!g_state.hasLastPos) {
@@ -277,7 +248,9 @@ class $modify(MyPlayLayer, PlayLayer) {
             }
 
             const float movedDist = std::hypot(px - g_state.lastX, py - g_state.lastY);
-            if (g_state.armedForFirstMove && (movedDist > 0.25f || isHolding)) {
+            const bool verticalDelta = std::abs(py - g_state.lastY) > 0.25f;
+
+            if (g_state.armedForFirstMove && movedDist > 0.25f) {
                 g_state.armedForFirstMove = false;
                 g_state.recordStartTime = g_state.levelTime;
             }
@@ -287,10 +260,13 @@ class $modify(MyPlayLayer, PlayLayer) {
                     g_state.levelTime - g_state.recordStartTime,
                     px,
                     py,
-                    static_cast<uint8_t>(isHolding ? 1 : 0)
+                    static_cast<uint8_t>(verticalDelta ? 1 : 0)
                 };
                 g_state.currentRecording.push_back(frame);
             }
+
+            g_state.lastX = px;
+            g_state.lastY = py;
         }
 
         if (g_state.playing && !g_state.savedMoves.empty()) {
@@ -302,17 +278,17 @@ class $modify(MyPlayLayer, PlayLayer) {
             const bool wantHold = (frame.holding != 0);
 
             if (wantHold && !g_state.replayHoldingP1) {
-                player->pushButton(static_cast<int>(PlayerButton::Jump));
+                player->pushButton(PlayerButton::Jump);
                 g_state.replayHoldingP1 = true;
             } else if (!wantHold && g_state.replayHoldingP1) {
-                player->releaseButton(static_cast<int>(PlayerButton::Jump));
+                player->releaseButton(PlayerButton::Jump);
                 g_state.replayHoldingP1 = false;
             }
 
             player->setPosition(ccp(frame.x, frame.y));
             ++g_state.replayIndex;
         } else if (g_state.replayHoldingP1) {
-            player->releaseButton(static_cast<int>(PlayerButton::Jump));
+            player->releaseButton(PlayerButton::Jump);
             g_state.replayHoldingP1 = false;
         }
     }
